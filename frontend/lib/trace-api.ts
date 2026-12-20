@@ -3,6 +3,17 @@ import type { TraceResponse } from "./trace-types";
 const TRACE_API_URL =
   process.env.NEXT_PUBLIC_TRACE_API_URL ?? "http://localhost:8000/api/trace";
 
+const HEALTH_API_URL = TRACE_API_URL.replace(/\/api\/trace\/?$/, "/health");
+
+export async function checkBackendHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(HEALTH_API_URL, { method: "GET" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export class TraceApiError extends Error {
   status?: number;
 

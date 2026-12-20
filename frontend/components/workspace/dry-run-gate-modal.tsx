@@ -52,7 +52,7 @@ export function DryRunGateModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.(".monaco-editor")) return;
+      if (target?.closest?.(".monaco-editor, input, textarea, [contenteditable='true']")) return;
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);

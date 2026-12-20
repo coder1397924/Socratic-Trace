@@ -11,7 +11,7 @@ import { CodeEditorPane } from "@/components/workspace/code-editor-pane";
 import { MisconceptionGraphPane } from "@/components/workspace/misconception-graph-pane";
 import { DryRunGateModal } from "@/components/workspace/dry-run-gate-modal";
 import { SAMPLE_TRACE_PRESETS } from "@/lib/sample-traces";
-import { fetchTraceAnalysis } from "@/lib/trace-api";
+import { checkBackendHealth, fetchTraceAnalysis } from "@/lib/trace-api";
 import type { TraceNode, TraceResponse, ViewState } from "@/lib/trace-types";
 import { cn } from "@/lib/utils";
 
@@ -33,11 +33,25 @@ export default function WorkspacePage() {
   const [selectedLine, setSelectedLine] = useState<number | null>(
     activePreset.trace.nodes[2]?.line ?? null,
   );
+  const [jumpNonce, setJumpNonce] = useState(0);
   const [dryRunOpen, setDryRunOpen] = useState(false);
 
   const [viewState, setViewState] = useState<ViewState>("ready");
+  const [backendStatus, setBackendStatus] = useState<
+    "checking" | "connected" | "offline"
+  >("checking");
   const [apiError, setApiError] = useState<string | null>(null);
   const [editorErrorDismissed, setEditorErrorDismissed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void checkBackendHealth().then((ok) => {
+      if (active) setBackendStatus(ok ? "connected" : "offline");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Responsive split orientation: horizontal on >=1024px, vertical on narrower screens
   const [isDesktop, setIsDesktop] = useState(true);
@@ -65,6 +79,7 @@ export default function WorkspacePage() {
 
       try {
         const result = await fetchTraceAnalysis(code);
+        setBackendStatus("connected");
         setLiveTrace(result);
         const focusNode =
           result.nodes.find((n) => n.severity === "error") ??
@@ -74,6 +89,7 @@ export default function WorkspacePage() {
         setSelectedLine(focusNode?.line ?? null);
         setViewState("ready");
       } catch (err) {
+        setBackendStatus("offline");
         const message =
           err instanceof Error
             ? err.message
@@ -107,6 +123,7 @@ export default function WorkspacePage() {
 
     try {
       const liveResult = await fetchTraceAnalysis(preset.code);
+      setBackendStatus("connected");
       setLiveTrace(liveResult);
       const focusNode =
         liveResult.nodes.find((n) => n.severity === "error") ??
@@ -115,6 +132,7 @@ export default function WorkspacePage() {
       setSelectedNodeId(focusNode?.id ?? null);
       setSelectedLine(focusNode?.line ?? null);
     } catch {
+      setBackendStatus("offline");
       // Backend offline: fall back to preset's built-in trace
       setLiveTrace(preset.trace);
       const fallbackNode =
@@ -170,14 +188,40 @@ export default function WorkspacePage() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-[#FAFAFA]">
       {/* Compact Workspace Top Utility Strip (36px) */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[#111114] px-4 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-[#FF6A3D] shadow-[0_0_8px_#FF6A3D]" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF6A3D] shadow-[0_0_8px_#FF6A3D]" />
           <span className="truncate font-medium text-[#FAFAFA]">
             {activePreset.title}
           </span>
           <span className="hidden sm:inline text-[var(--subtle)]">·</span>
           <span className="hidden sm:inline truncate font-mono text-[11px] text-[var(--muted)]">
             {liveTrace.trace_id}
+          </span>
+          <span
+            title={
+              backendStatus === "connected"
+                ? "FastAPI backend connected"
+                : backendStatus === "offline"
+                  ? "FastAPI backend offline (using local preset)"
+                  : "Checking backend..."
+            }
+            className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[var(--line2)] bg-[#09090B] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]"
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                backendStatus === "connected"
+                  ? "bg-[#22C55E]"
+                  : backendStatus === "offline"
+                    ? "bg-[#F59E0B]"
+                    : "bg-[#52525B] animate-pulse",
+              )}
+            />
+            {backendStatus === "connected"
+              ? "Connected"
+              : backendStatus === "offline"
+                ? "Offline"
+                : "Checking"}
           </span>
         </div>
 
@@ -234,6 +278,7 @@ export default function WorkspacePage() {
                 code={viewState === "empty" ? "" : code}
                 onChangeCode={setCode}
                 selectedLine={selectedLine}
+                jumpNonce={jumpNonce}
                 traceNodes={liveTrace.nodes}
                 presets={SAMPLE_TRACE_PRESETS}
                 activePresetId={activePresetId}
@@ -259,6 +304,10 @@ export default function WorkspacePage() {
                 errorMessage={apiError}
                 selectedNodeId={selectedNodeId}
                 onSelectNode={handleSelectNode}
+                onJumpToLine={(line) => {
+                  setSelectedLine(line);
+                  setJumpNonce((n) => n + 1);
+                }}
                 onOpenDryRunGate={() => void runLiveTrace({ openModal: true })}
                 onRetryAnalysis={() => void runLiveTrace({ openModal: false })}
               />

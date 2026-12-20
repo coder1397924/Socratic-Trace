@@ -22,6 +22,7 @@ interface CodeEditorPaneProps {
   code: string;
   onChangeCode: (value: string) => void;
   selectedLine: number | null;
+  jumpNonce?: number;
   traceNodes?: TraceNode[];
   presets: SampleTracePreset[];
   activePresetId?: string;
@@ -39,6 +40,7 @@ export function CodeEditorPane({
   code,
   onChangeCode,
   selectedLine,
+  jumpNonce = 0,
   traceNodes = [],
   presets,
   activePresetId,
@@ -72,7 +74,7 @@ export function CodeEditorPane({
     };
     const handleEscape = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.(".monaco-editor")) return;
+      if (target?.closest?.(".monaco-editor, input, textarea, [contenteditable='true']")) return;
       if (e.key === "Escape") {
         setDropdownOpen(false);
       }
@@ -156,6 +158,14 @@ export function CodeEditorPane({
 
     collection.set(decorations);
   }, [selectedLine, traceNodes]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !selectedLine || jumpNonce === 0) return;
+    editor.revealLineInCenter(selectedLine);
+    editor.setPosition({ lineNumber: selectedLine, column: 1 });
+    editor.focus();
+  }, [jumpNonce, selectedLine]);
 
   const jumpToErrorLine = () => {
     if (!editorRef.current || !errorLine) return;
