@@ -7,7 +7,6 @@ import {
   Controls,
   Handle,
   MarkerType,
-  MiniMap,
   Position,
   ReactFlow,
   useReactFlow,
@@ -47,6 +46,8 @@ interface MisconceptionGraphPaneProps {
   errorMessage?: string | null;
   selectedNodeId: string | null;
   fitTrigger?: string;
+  submittedHypotheses?: Record<string, string>;
+  onSubmitHypothesis?: (probeKey: string, thought: string) => void;
   onSelectNode: (node: TraceNode | null) => void;
   onJumpToLine: (line: number) => void;
   onOpenDryRunGate: () => void;
@@ -176,6 +177,8 @@ export function MisconceptionGraphPane({
   errorMessage,
   selectedNodeId,
   fitTrigger = "",
+  submittedHypotheses,
+  onSubmitHypothesis,
   onSelectNode,
   onJumpToLine,
   onOpenDryRunGate,
@@ -309,12 +312,16 @@ export function MisconceptionGraphPane({
   const probeKey =
     trace && selectedNode ? `${trace.trace_id}:${selectedNode.id}` : "";
   const currentDraft = probeKey ? (drafts[probeKey] ?? "") : "";
-  const lockedThought = probeKey ? submitted[probeKey] : undefined;
+  const lockedThought = probeKey
+    ? (submittedHypotheses?.[probeKey] ?? submitted[probeKey])
+    : undefined;
 
   const handleSubmitThought = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!probeKey || currentDraft.trim().length === 0) return;
-    setSubmitted((prev) => ({ ...prev, [probeKey]: currentDraft.trim() }));
+    const trimmed = currentDraft.trim();
+    if (!probeKey || trimmed.length === 0) return;
+    setSubmitted((prev) => ({ ...prev, [probeKey]: trimmed }));
+    onSubmitHypothesis?.(probeKey, trimmed);
   };
 
   return (
@@ -374,7 +381,7 @@ export function MisconceptionGraphPane({
       </header>
 
       {/* Main Graph Canvas + States */}
-      <div className="relative flex-1 min-h-0">
+      <div className="relative min-h-[360px] lg:min-h-0 flex-1">
         {graphState === "loading" && (
           <div className="flex h-full w-full items-center justify-center bg-[#09090B]">
             <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--line2)] bg-[#111114] px-6 py-5 text-center">
@@ -470,17 +477,6 @@ export function MisconceptionGraphPane({
               color="rgba(250, 250, 250, 0.16)"
             />
             <Controls showInteractive={false} />
-            <MiniMap
-              className="!hidden sm:!block"
-              nodeColor={(n) => {
-                const d = n.data as TraceFlowNodeData;
-                if (d?.severity === "error") return "#EF4444";
-                if (d?.severity === "warning") return "#F59E0B";
-                if (d?.severity === "success") return "#22C55E";
-                return "#3B82F6";
-              }}
-              maskColor="rgba(9, 9, 11, 0.72)"
-            />
           </ReactFlow>
         )}
       </div>
@@ -494,7 +490,7 @@ export function MisconceptionGraphPane({
             animate={{ opacity: 1, y: 0 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
             transition={{ duration: reducedMotion ? 0 : 0.18, ease: "easeOut" }}
-            className="max-h-[45vh] overflow-y-auto lg:max-h-none shrink-0 border-t border-[var(--line2)] bg-[#111114] px-3 py-3 sm:px-4"
+            className="shrink-0 border-t border-[var(--line2)] bg-[#111114] px-3 py-3 sm:px-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-2.5">

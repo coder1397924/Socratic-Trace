@@ -34,7 +34,7 @@ export default function RootLayout({
       lang="en"
       className={`${bricolage.variable} ${inter.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
     >
-      <body className="h-full overflow-hidden bg-[#09090B] text-[#FAFAFA] font-sans selection:bg-[#FF6A3D]/25 selection:text-[#FAFAFA]">
+      <body className="min-h-full lg:h-full overflow-y-auto lg:overflow-hidden bg-[#09090B] text-[#FAFAFA] font-sans selection:bg-[#FF6A3D]/25 selection:text-[#FAFAFA]">
         {children}
       </body>
     </html>

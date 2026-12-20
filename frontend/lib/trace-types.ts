@@ -49,4 +49,13 @@ export interface SampleTracePreset {
   trace: TraceResponse;
 }
 
+export interface CustomTraceSession {
+  id: string;
+  title: string;
+  code: string;
+  trace: TraceResponse | null;
+  hypotheses: Record<string, string>;
+  createdAt: number;
+}
+
 export type ViewState = "ready" | "loading" | "empty" | "error";

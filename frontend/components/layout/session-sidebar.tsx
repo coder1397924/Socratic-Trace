@@ -17,15 +17,23 @@ import {
   RefreshCw,
   Settings,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { SampleTracePreset, ViewState } from "@/lib/trace-types";
+import type {
+  CustomTraceSession,
+  SampleTracePreset,
+  ViewState,
+} from "@/lib/trace-types";
 
 interface SessionSidebarProps {
   presets: SampleTracePreset[];
-  activePresetId: string;
+  customSessions: CustomTraceSession[];
+  activeSessionId: string;
   historyState: ViewState;
   onSelectPreset: (id: string) => void;
+  onSelectCustomSession: (id: string) => void;
+  onDeleteCustomSession: (id: string) => void;
   onNewTrace: () => void;
   onRetryHistory: () => void;
   onChangeHistoryState?: (state: ViewState) => void;
@@ -40,9 +48,12 @@ const NAV_ITEMS = [
 
 export function SessionSidebar({
   presets,
-  activePresetId,
+  customSessions,
+  activeSessionId,
   historyState,
   onSelectPreset,
+  onSelectCustomSession,
+  onDeleteCustomSession,
   onNewTrace,
   onRetryHistory,
 }: SessionSidebarProps) {
@@ -229,8 +240,60 @@ export function SessionSidebar({
 
           {historyState === "ready" && (
             <div className="flex flex-col gap-1">
+              {customSessions.map((session) => {
+                const selected = session.id === activeSessionId;
+                return (
+                  <div
+                    key={session.id}
+                    className={cn(
+                      "group flex h-8 w-full items-center gap-1 rounded-md px-2 text-xs transition-colors",
+                      selected
+                        ? "bg-[#FF6A3D]/14 text-[#FAFAFA] border border-[#FF6A3D]/35"
+                        : "text-[var(--muted)] hover:bg-[#FAFAFA]/[0.04] hover:text-[#FAFAFA] border border-transparent",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectCustomSession(session.id)}
+                      title={session.title}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none"
+                    >
+                      <FileCode2
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0",
+                          selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                        )}
+                      />
+                      {isExpanded && (
+                        <span className="truncate font-medium">
+                          {session.title}
+                        </span>
+                      )}
+                    </button>
+                    {isExpanded && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteCustomSession(session.id);
+                        }}
+                        aria-label={`Delete ${session.title}`}
+                        title={`Delete ${session.title}`}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--subtle)] opacity-0 transition-opacity hover:bg-[#EF4444]/15 hover:text-[#EF4444] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {customSessions.length > 0 && (
+                <div className="my-1 h-px w-full bg-[var(--line)]" />
+              )}
+
               {presets.map((preset) => {
-                const selected = preset.id === activePresetId;
+                const selected = preset.id === activeSessionId;
                 return (
                   <button
                     key={preset.id}
@@ -312,8 +375,54 @@ export function SessionSidebar({
             </button>
           </div>
           <div className="flex flex-col gap-1.5">
+            {customSessions.map((session) => {
+              const selected = session.id === activeSessionId;
+              return (
+                <div
+                  key={session.id}
+                  className={cn(
+                    "flex min-h-[40px] w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                    selected
+                      ? "border-[#FF6A3D]/40 bg-[#FF6A3D]/14 text-[#FAFAFA]"
+                      : "border-[var(--line)] bg-[#09090B] text-[var(--muted)]",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectCustomSession(session.id);
+                      setMobileTracesOpen(false);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
+                    <FileCode2
+                      className={cn(
+                        "h-4 w-4 shrink-0",
+                        selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                      )}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-[#FAFAFA]">
+                        {session.title}
+                      </p>
+                      <p className="truncate text-[11px] text-[var(--muted)]">
+                        Custom trace session
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCustomSession(session.id)}
+                    aria-label={`Delete ${session.title}`}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
             {presets.map((preset) => {
-              const selected = preset.id === activePresetId;
+              const selected = preset.id === activeSessionId;
               return (
                 <button
                   key={preset.id}
