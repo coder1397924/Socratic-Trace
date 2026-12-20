@@ -13,7 +13,12 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[
+        "http://localhost:3000",
+        "https://socratic-trace.vercel.app",
+        "https://socratic-trace-coder1357924-4217s-projects.vercel.app",
+    ],
+    allow_origin_regex=r"https://socratic-trace.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
