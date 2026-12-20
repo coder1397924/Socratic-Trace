@@ -162,10 +162,16 @@ function AutoFitOnTrace({
 
   useEffect(() => {
     if (nodeCount === 0) return;
+    let timerId: number | undefined;
     const raf = requestAnimationFrame(() => {
-      void fitView({ padding: 0.25, duration: 250 });
+      timerId = window.setTimeout(() => {
+        void fitView({ padding: 0.25, duration: 250 });
+      }, 100);
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
   }, [traceKey, nodeCount, fitView]);
 
   return null;
@@ -327,7 +333,7 @@ export function MisconceptionGraphPane({
   return (
     <section
       aria-label="Misconception Graph"
-      className="flex h-full w-full flex-col bg-[#09090B]"
+      className="flex w-full flex-col bg-[#09090B] lg:h-full"
     >
       {/* Header (wraps cleanly on narrow screens) */}
       <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-2 sm:px-4 sm:py-0">
@@ -381,7 +387,7 @@ export function MisconceptionGraphPane({
       </header>
 
       {/* Main Graph Canvas + States */}
-      <div className="relative min-h-[360px] lg:min-h-0 flex-1">
+      <div className="relative h-[420px] min-h-[380px] w-full lg:h-auto lg:min-h-0 lg:flex-1">
         {graphState === "loading" && (
           <div className="flex h-full w-full items-center justify-center bg-[#09090B]">
             <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--line2)] bg-[#111114] px-6 py-5 text-center">

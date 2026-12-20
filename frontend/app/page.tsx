@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Menu } from "lucide-react";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -62,6 +63,7 @@ export default function WorkspacePage() {
   );
   const [jumpNonce, setJumpNonce] = useState(0);
   const [mobileTab, setMobileTab] = useState<"code" | "graph">("code");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dryRunOpen, setDryRunOpen] = useState(false);
 
   const [viewState, setViewState] = useState<ViewState>("ready");
@@ -346,10 +348,18 @@ export default function WorkspacePage() {
       : (syntaxErrorNode?.line ?? null);
 
   return (
-    <div className="flex min-h-screen lg:h-screen w-full flex-col overflow-y-auto lg:overflow-hidden bg-[#09090B] text-[#FAFAFA]">
+    <div className="flex min-h-screen lg:h-screen w-full max-w-full flex-col overflow-x-hidden overflow-y-auto lg:overflow-hidden bg-[#09090B] text-[#FAFAFA]">
       {/* Compact Workspace Top Utility Strip (36px) */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 sm:px-4 text-xs">
+      <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-1 sm:px-4 sm:py-0 text-xs">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open traces menu"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line2)] bg-[#09090B] text-[var(--muted)] hover:text-[#FAFAFA] md:hidden"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
           <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF6A3D] shadow-[0_0_8px_#FF6A3D]" />
           <span className="truncate font-medium text-[#FAFAFA]">
             {activeTitle}
@@ -459,12 +469,14 @@ export default function WorkspacePage() {
       )}
 
       {/* 3-Pane Split Workspace (Desktop) / Scrollable Stacked Workspace (Mobile & Tablet) */}
-      <div className="flex flex-1 flex-col md:flex-row lg:min-h-0 w-full lg:overflow-hidden pb-14 md:pb-0">
+      <div className="flex flex-1 flex-col md:flex-row lg:min-h-0 w-full lg:overflow-hidden">
         <SessionSidebar
           presets={SAMPLE_TRACE_PRESETS}
           customSessions={customSessions}
           activeSessionId={activeSessionId}
           historyState={viewState === "error" && apiError ? "ready" : viewState}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
           onSelectPreset={(id) => void handleSelectPreset(id)}
           onSelectCustomSession={handleSelectCustomSession}
           onDeleteCustomSession={handleDeleteCustomSession}

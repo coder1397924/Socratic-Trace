@@ -18,6 +18,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type {
@@ -31,6 +32,8 @@ interface SessionSidebarProps {
   customSessions: CustomTraceSession[];
   activeSessionId: string;
   historyState: ViewState;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onSelectPreset: (id: string) => void;
   onSelectCustomSession: (id: string) => void;
   onDeleteCustomSession: (id: string) => void;
@@ -51,6 +54,8 @@ export function SessionSidebar({
   customSessions,
   activeSessionId,
   historyState,
+  mobileOpen = false,
+  onCloseMobile,
   onSelectPreset,
   onSelectCustomSession,
   onDeleteCustomSession,
@@ -59,7 +64,6 @@ export function SessionSidebar({
 }: SessionSidebarProps) {
   const [isPinned, setIsPinned] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
-  const [mobileTracesOpen, setMobileTracesOpen] = useState(false);
   const reducedMotion = useReducedMotion();
 
   const isExpanded = isPinned || isHovered;
@@ -348,25 +352,46 @@ export function SessionSidebar({
       </div>
     </motion.aside>
 
-    {/* Mobile (< 768px) Slim Bottom Navigation Bar + Slide-over Traces Sheet */}
-    {mobileTracesOpen && (
+    {/* Mobile (< 768px) Slide-Over Traces & Navigation Drawer */}
+    {mobileOpen && (
       <div
-        className="fixed inset-0 z-40 flex flex-col justify-end bg-[#09090B]/70 backdrop-blur-sm md:hidden"
-        onClick={() => setMobileTracesOpen(false)}
+        className="fixed inset-0 z-50 flex bg-[#09090B]/75 backdrop-blur-sm md:hidden"
+        onClick={onCloseMobile}
       >
         <div
-          className="max-h-[60vh] overflow-y-auto rounded-t-2xl border-t border-[var(--line2)] bg-[#111114] p-4"
+          role="dialog"
+          aria-label="Mobile navigation and traces"
+          className="flex h-full w-72 max-w-[85vw] flex-col border-r border-[var(--line2)] bg-[#111114] p-4"
           onClick={(e) => e.stopPropagation()}
         >
+          <div className="mb-4 flex items-center justify-between border-b border-[var(--line)] pb-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[#FF6A3D]/40 bg-[#FF6A3D]/15 text-[#FF6A3D]">
+                <Sparkles className="h-3.5 w-3.5" />
+              </span>
+              <span className="font-[family-name:var(--font-display)] text-sm font-semibold text-[#FAFAFA]">
+                SocraticTrace
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation menu"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--line)] text-[var(--muted)] hover:text-[#FAFAFA]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-              Saved Traces
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              Traces
             </span>
             <button
               type="button"
               onClick={() => {
-                setMobileTracesOpen(false);
                 onNewTrace();
+                onCloseMobile?.();
               }}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-3 text-xs font-medium text-[#FF6A3D]"
             >
@@ -374,7 +399,8 @@ export function SessionSidebar({
               New Trace
             </button>
           </div>
-          <div className="flex flex-col gap-1.5">
+
+          <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto">
             {customSessions.map((session) => {
               const selected = session.id === activeSessionId;
               return (
@@ -391,7 +417,7 @@ export function SessionSidebar({
                     type="button"
                     onClick={() => {
                       onSelectCustomSession(session.id);
-                      setMobileTracesOpen(false);
+                      onCloseMobile?.();
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
@@ -421,6 +447,11 @@ export function SessionSidebar({
                 </div>
               );
             })}
+
+            {customSessions.length > 0 && (
+              <div className="my-1 h-px w-full bg-[var(--line)]" />
+            )}
+
             {presets.map((preset) => {
               const selected = preset.id === activeSessionId;
               return (
@@ -429,7 +460,7 @@ export function SessionSidebar({
                   type="button"
                   onClick={() => {
                     onSelectPreset(preset.id);
-                    setMobileTracesOpen(false);
+                    onCloseMobile?.();
                   }}
                   className={cn(
                     "flex min-h-[40px] w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-xs",
@@ -459,39 +490,6 @@ export function SessionSidebar({
         </div>
       </div>
     )}
-
-    <nav
-      aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-30 flex h-12 items-center justify-around border-t border-[var(--line2)] bg-[#111114] px-2 md:hidden"
-    >
-      <button
-        type="button"
-        onClick={() => setMobileTracesOpen(false)}
-        className="flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium text-[#FF6A3D]"
-      >
-        <LayoutDashboard className="h-4 w-4" />
-        <span>Workspace</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => setMobileTracesOpen((o) => !o)}
-        className={cn(
-          "flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium",
-          mobileTracesOpen ? "text-[#FF6A3D]" : "text-[var(--muted)]",
-        )}
-      >
-        <History className="h-4 w-4" />
-        <span>Traces</span>
-      </button>
-      <button
-        type="button"
-        onClick={onNewTrace}
-        className="flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium text-[var(--muted)]"
-      >
-        <Plus className="h-4 w-4" />
-        <span>New</span>
-      </button>
-    </nav>
     </>
   );
 }
