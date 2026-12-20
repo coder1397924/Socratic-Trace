@@ -73,7 +73,7 @@ def _normalize_payload(data: dict[str, Any]) -> EvaluateResponse:
 
 def _call_groq(req: EvaluateRequest, api_key: str) -> EvaluateResponse:
     payload = {
-        "model": "llama-3.3-70b-versatile",
+        "model": "openai/gpt-oss-20b",
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
         "messages": [
@@ -99,7 +99,7 @@ def _call_groq(req: EvaluateRequest, api_key: str) -> EvaluateResponse:
 
 
 def _call_gemini(req: EvaluateRequest, api_key: str) -> EvaluateResponse:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": _build_user_prompt(req)}]}],
