@@ -167,14 +167,24 @@ def evaluate_socratic_answer(req: EvaluateRequest) -> EvaluateResponse:
     if groq_key:
         try:
             return _call_groq(req, groq_key)
-        except Exception:
-            pass
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            print(f"[evaluator] Groq HTTPError {e.code}: {err_body}", flush=True)
+        except Exception as e:
+            print(f"[evaluator] Groq error: {type(e).__name__}: {e}", flush=True)
+    else:
+        print("[evaluator] GROQ_API_KEY is empty or missing", flush=True)
 
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     if gemini_key:
         try:
             return _call_gemini(req, gemini_key)
-        except Exception:
-            pass
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            print(f"[evaluator] Gemini HTTPError {e.code}: {err_body}", flush=True)
+        except Exception as e:
+            print(f"[evaluator] Gemini error: {type(e).__name__}: {e}", flush=True)
+    else:
+        print("[evaluator] GEMINI_API_KEY is empty or missing", flush=True)
 
     return _heuristic_fallback(req)
