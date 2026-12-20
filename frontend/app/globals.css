@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  --bg: #09090B;
+  --surface: #111114;
+  --surface-hover: color-mix(in srgb, #FAFAFA 4%, #111114);
+  --text: #FAFAFA;
+  --muted: color-mix(in srgb, #FAFAFA 58%, transparent);
+  --subtle: color-mix(in srgb, #FAFAFA 38%, transparent);
+  --accent: #FF6A3D;
+  --accent-soft: color-mix(in srgb, #FF6A3D 14%, transparent);
+  --accent-glow: color-mix(in srgb, #FF6A3D 75%, transparent);
+  --line: color-mix(in srgb, #FAFAFA 10%, transparent);
+  --line2: color-mix(in srgb, #FAFAFA 16%, transparent);
+
+  --status-success: #22C55E;
+  --status-warning: #F59E0B;
+  --status-error: #EF4444;
+  --status-info: #3B82F6;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-surface: var(--surface);
+  --color-foreground: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-border: var(--line2);
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-display), var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--line2);
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-inter), system-ui, sans-serif;
+}
+
+/* Consistent Form & Input State Contract */
+.st-input {
+  background-color: color-mix(in srgb, #FAFAFA 4%, #111114);
+  border: 1px solid var(--line2);
+  color: var(--text);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+.st-input::placeholder {
+  color: var(--subtle);
+}
+.st-input:hover:not(:disabled):not([aria-invalid="true"]) {
+  background-color: color-mix(in srgb, #FAFAFA 6%, #111114);
+  border-color: color-mix(in srgb, #FAFAFA 28%, transparent);
+}
+.st-input:focus-visible {
+  outline: none;
+  background-color: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.st-input:disabled {
+  background-color: color-mix(in srgb, #FAFAFA 2%, #09090B);
+  border-color: var(--line);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.st-input[aria-invalid="true"] {
+  background-color: rgba(239, 68, 68, 0.06);
+  border-color: var(--status-error);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+}
+.st-input:read-only {
+  background-color: var(--bg);
+  border-color: var(--line);
+  font-family: var(--font-jetbrains-mono), monospace;
+}
+
+/* React Flow Dark-Mode Overrides */
+.react-flow__controls {
+  background: var(--surface) !important;
+  border: 1px solid var(--line2) !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+.react-flow__controls-button {
+  background: var(--surface) !important;
+  border-bottom: 1px solid var(--line) !important;
+  color: var(--text) !important;
+  fill: var(--text) !important;
+  width: 28px !important;
+  height: 28px !important;
+}
+.react-flow__controls-button:hover {
+  background: var(--surface-hover) !important;
+}
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+.react-flow__minimap {
+  background: var(--surface) !important;
+  border: 1px solid var(--line2) !important;
+  border-radius: 8px !important;
+}
+.react-flow__attribution {
+  display: none !important;
+}
+
+/* Thin Dark Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line2);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, #FAFAFA 28%, transparent);
+}
