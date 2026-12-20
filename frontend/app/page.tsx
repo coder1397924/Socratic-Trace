@@ -34,6 +34,7 @@ export default function WorkspacePage() {
     activePreset.trace.nodes[2]?.line ?? null,
   );
   const [jumpNonce, setJumpNonce] = useState(0);
+  const [mobileTab, setMobileTab] = useState<"code" | "graph">("code");
   const [dryRunOpen, setDryRunOpen] = useState(false);
 
   const [viewState, setViewState] = useState<ViewState>("ready");
@@ -187,14 +188,14 @@ export default function WorkspacePage() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-[#FAFAFA]">
       {/* Compact Workspace Top Utility Strip (36px) */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[#111114] px-4 text-xs">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 sm:px-4 text-xs">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF6A3D] shadow-[0_0_8px_#FF6A3D]" />
           <span className="truncate font-medium text-[#FAFAFA]">
             {activePreset.title}
           </span>
-          <span className="hidden sm:inline text-[var(--subtle)]">·</span>
-          <span className="hidden sm:inline truncate font-mono text-[11px] text-[var(--muted)]">
+          <span className="hidden md:inline text-[var(--subtle)]">·</span>
+          <span className="hidden md:inline truncate font-mono text-[11px] text-[var(--muted)]">
             {liveTrace.trace_id}
           </span>
           <span
@@ -205,7 +206,7 @@ export default function WorkspacePage() {
                   ? "FastAPI backend offline (using local preset)"
                   : "Checking backend..."
             }
-            className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[var(--line2)] bg-[#09090B] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--line2)] bg-[#09090B] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]"
           >
             <span
               className={cn(
@@ -226,7 +227,7 @@ export default function WorkspacePage() {
         </div>
 
         {/* UI State Switcher for Ready / Loading / Empty / Error */}
-        <div className="flex items-center gap-1.5">
+        <div className="hidden md:flex items-center gap-1.5">
           <span className="hidden md:inline text-[11px] text-[var(--subtle)]">
             State:
           </span>
@@ -254,8 +255,51 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      {/* 3-Pane Split Workspace */}
-      <div className="flex flex-1 min-h-0 w-full overflow-hidden">
+      {/* Mobile & Tablet (< 1024px) Segmented Tab Switcher */}
+      {!isDesktop && (
+        <div className="flex shrink-0 items-center border-b border-[var(--line)] bg-[#111114] px-3 py-1.5 lg:hidden">
+          <div
+            role="tablist"
+            aria-label="Workspace view"
+            className="grid w-full grid-cols-2 rounded-lg border border-[var(--line2)] bg-[#09090B] p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === "code"}
+              onClick={() => setMobileTab("code")}
+              className={cn(
+                "min-h-[36px] rounded-md px-3 text-xs font-medium transition-colors",
+                mobileTab === "code"
+                  ? "bg-[#111114] text-[#FF6A3D] border border-[#FF6A3D]/35"
+                  : "text-[var(--muted)] hover:text-[#FAFAFA] border border-transparent",
+              )}
+            >
+              Code
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === "graph"}
+              onClick={() => setMobileTab("graph")}
+              className={cn(
+                "inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium tabular-nums transition-colors",
+                mobileTab === "graph"
+                  ? "bg-[#111114] text-[#FF6A3D] border border-[#FF6A3D]/35"
+                  : "text-[var(--muted)] hover:text-[#FAFAFA] border border-transparent",
+              )}
+            >
+              <span>Graph</span>
+              <span className="rounded-full bg-[#FAFAFA]/10 px-1.5 py-0.5 text-[10px] text-[#FAFAFA]">
+                {liveTrace.nodes.length}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 3-Pane Split Workspace (Desktop) / Tabbed Full-Width Workspace (Mobile & Tablet) */}
+      <div className="flex flex-1 min-h-0 w-full overflow-hidden pb-12 md:pb-0">
         <SessionSidebar
           presets={SAMPLE_TRACE_PRESETS}
           activePresetId={activePresetId}
@@ -266,53 +310,85 @@ export default function WorkspacePage() {
         />
 
         <main className="flex-1 min-w-0 min-h-0">
-          <ResizablePanelGroup
-            orientation={isDesktop ? "horizontal" : "vertical"}
-          >
-            <ResizablePanel
-              defaultSize={48}
-              minSize={28}
-              border={isDesktop ? "right" : "bottom"}
-            >
-              <CodeEditorPane
-                code={viewState === "empty" ? "" : code}
-                onChangeCode={setCode}
-                selectedLine={selectedLine}
-                jumpNonce={jumpNonce}
-                traceNodes={liveTrace.nodes}
-                presets={SAMPLE_TRACE_PRESETS}
-                activePresetId={activePresetId}
-                onSelectPreset={(id) => void handleSelectPreset(id)}
-                editorState={effectiveEditorState}
-                errorMessage={editorBannerMessage}
-                errorLine={editorBannerLine}
-                onDismissError={() => setEditorErrorDismissed(true)}
-                onLoadSample={handleLoadSample}
-                onClearCode={handleClearCode}
-                onRunAnalysis={() => void runLiveTrace({ openModal: false })}
-              />
-            </ResizablePanel>
+          {isDesktop ? (
+            <ResizablePanelGroup orientation="horizontal">
+              <ResizablePanel defaultSize={48} minSize={28} border="right">
+                <CodeEditorPane
+                  code={viewState === "empty" ? "" : code}
+                  onChangeCode={setCode}
+                  selectedLine={selectedLine}
+                  jumpNonce={jumpNonce}
+                  traceNodes={liveTrace.nodes}
+                  presets={SAMPLE_TRACE_PRESETS}
+                  activePresetId={activePresetId}
+                  onSelectPreset={(id) => void handleSelectPreset(id)}
+                  editorState={effectiveEditorState}
+                  errorMessage={editorBannerMessage}
+                  errorLine={editorBannerLine}
+                  onDismissError={() => setEditorErrorDismissed(true)}
+                  onLoadSample={handleLoadSample}
+                  onClearCode={handleClearCode}
+                  onRunAnalysis={() => void runLiveTrace({ openModal: false })}
+                />
+              </ResizablePanel>
 
-            <ResizableHandle
-              orientation={isDesktop ? "horizontal" : "vertical"}
+              <ResizableHandle orientation="horizontal" />
+
+              <ResizablePanel defaultSize={52} minSize={28}>
+                <MisconceptionGraphPane
+                  trace={liveTrace}
+                  graphState={viewState}
+                  errorMessage={apiError}
+                  selectedNodeId={selectedNodeId}
+                  fitTrigger="desktop"
+                  onSelectNode={handleSelectNode}
+                  onJumpToLine={(line) => {
+                    setSelectedLine(line);
+                    setJumpNonce((n) => n + 1);
+                  }}
+                  onOpenDryRunGate={() => void runLiveTrace({ openModal: true })}
+                  onRetryAnalysis={() => void runLiveTrace({ openModal: false })}
+                />
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          ) : mobileTab === "code" ? (
+            <CodeEditorPane
+              code={viewState === "empty" ? "" : code}
+              onChangeCode={setCode}
+              selectedLine={selectedLine}
+              jumpNonce={jumpNonce}
+              traceNodes={liveTrace.nodes}
+              presets={SAMPLE_TRACE_PRESETS}
+              activePresetId={activePresetId}
+              onSelectPreset={(id) => void handleSelectPreset(id)}
+              editorState={effectiveEditorState}
+              errorMessage={editorBannerMessage}
+              errorLine={editorBannerLine}
+              onDismissError={() => setEditorErrorDismissed(true)}
+              onLoadSample={handleLoadSample}
+              onClearCode={handleClearCode}
+              onRunAnalysis={() => {
+                void runLiveTrace({ openModal: false });
+                setMobileTab("graph");
+              }}
             />
-
-            <ResizablePanel defaultSize={52} minSize={28}>
-              <MisconceptionGraphPane
-                trace={liveTrace}
-                graphState={viewState}
-                errorMessage={apiError}
-                selectedNodeId={selectedNodeId}
-                onSelectNode={handleSelectNode}
-                onJumpToLine={(line) => {
-                  setSelectedLine(line);
-                  setJumpNonce((n) => n + 1);
-                }}
-                onOpenDryRunGate={() => void runLiveTrace({ openModal: true })}
-                onRetryAnalysis={() => void runLiveTrace({ openModal: false })}
-              />
-            </ResizablePanel>
-          </ResizablePanelGroup>
+          ) : (
+            <MisconceptionGraphPane
+              trace={liveTrace}
+              graphState={viewState}
+              errorMessage={apiError}
+              selectedNodeId={selectedNodeId}
+              fitTrigger={mobileTab}
+              onSelectNode={handleSelectNode}
+              onJumpToLine={(line) => {
+                setMobileTab("code");
+                setSelectedLine(line);
+                setJumpNonce((n) => n + 1);
+              }}
+              onOpenDryRunGate={() => void runLiveTrace({ openModal: true })}
+              onRetryAnalysis={() => void runLiveTrace({ openModal: false })}
+            />
+          )}
         </main>
       </div>
 

@@ -1,9 +1,11 @@
 import type { TraceResponse } from "./trace-types";
 
-const TRACE_API_URL =
-  process.env.NEXT_PUBLIC_TRACE_API_URL ?? "http://localhost:8000/api/trace";
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/+$/, "");
 
-const HEALTH_API_URL = TRACE_API_URL.replace(/\/api\/trace\/?$/, "/health");
+const TRACE_API_URL = `${API_BASE_URL}/api/trace`;
+const HEALTH_API_URL = `${API_BASE_URL}/health`;
 
 export async function checkBackendHealth(): Promise<boolean> {
   try {

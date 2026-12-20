@@ -48,11 +48,13 @@ export function SessionSidebar({
 }: SessionSidebarProps) {
   const [isPinned, setIsPinned] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
+  const [mobileTracesOpen, setMobileTracesOpen] = useState(false);
   const reducedMotion = useReducedMotion();
 
   const isExpanded = isPinned || isHovered;
 
   return (
+    <>
     <motion.aside
       aria-label="Primary sidebar"
       initial={false}
@@ -64,7 +66,7 @@ export function SessionSidebar({
       }
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className="relative z-30 flex h-full shrink-0 flex-col border-r border-[var(--line2)] bg-[#111114] text-[var(--muted)] select-none"
+      className="relative z-30 hidden md:flex h-full shrink-0 flex-col border-r border-[var(--line2)] bg-[#111114] text-[var(--muted)] select-none"
     >
       {/* Header (48px, 1px bottom border) */}
       <div className="flex h-12 w-full shrink-0 items-center justify-between border-b border-[var(--line)] px-2">
@@ -282,5 +284,105 @@ export function SessionSidebar({
         </div>
       </div>
     </motion.aside>
+
+    {/* Mobile (< 768px) Slim Bottom Navigation Bar + Slide-over Traces Sheet */}
+    {mobileTracesOpen && (
+      <div
+        className="fixed inset-0 z-40 flex flex-col justify-end bg-[#09090B]/70 backdrop-blur-sm md:hidden"
+        onClick={() => setMobileTracesOpen(false)}
+      >
+        <div
+          className="max-h-[60vh] overflow-y-auto rounded-t-2xl border-t border-[var(--line2)] bg-[#111114] p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+              Saved Traces
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileTracesOpen(false);
+                onNewTrace();
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-3 text-xs font-medium text-[#FF6A3D]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Trace
+            </button>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {presets.map((preset) => {
+              const selected = preset.id === activePresetId;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectPreset(preset.id);
+                    setMobileTracesOpen(false);
+                  }}
+                  className={cn(
+                    "flex min-h-[40px] w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-xs",
+                    selected
+                      ? "border-[#FF6A3D]/40 bg-[#FF6A3D]/14 text-[#FAFAFA]"
+                      : "border-[var(--line)] bg-[#09090B] text-[var(--muted)]",
+                  )}
+                >
+                  <FileCode2
+                    className={cn(
+                      "h-4 w-4 shrink-0",
+                      selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                    )}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-[#FAFAFA]">
+                      {preset.title}
+                    </p>
+                    <p className="truncate text-[11px] text-[var(--muted)]">
+                      {preset.subtitle}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    )}
+
+    <nav
+      aria-label="Mobile navigation"
+      className="fixed inset-x-0 bottom-0 z-30 flex h-12 items-center justify-around border-t border-[var(--line2)] bg-[#111114] px-2 md:hidden"
+    >
+      <button
+        type="button"
+        onClick={() => setMobileTracesOpen(false)}
+        className="flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium text-[#FF6A3D]"
+      >
+        <LayoutDashboard className="h-4 w-4" />
+        <span>Workspace</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setMobileTracesOpen((o) => !o)}
+        className={cn(
+          "flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium",
+          mobileTracesOpen ? "text-[#FF6A3D]" : "text-[var(--muted)]",
+        )}
+      >
+        <History className="h-4 w-4" />
+        <span>Traces</span>
+      </button>
+      <button
+        type="button"
+        onClick={onNewTrace}
+        className="flex min-h-[36px] items-center gap-1.5 rounded-md px-3 text-xs font-medium text-[var(--muted)]"
+      >
+        <Plus className="h-4 w-4" />
+        <span>New</span>
+      </button>
+    </nav>
+    </>
   );
 }

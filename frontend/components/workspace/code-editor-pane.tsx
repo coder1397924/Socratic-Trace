@@ -190,8 +190,8 @@ export function CodeEditorPane({
       onKeyDown={handleEditorKeyEvent}
       onKeyUp={handleEditorKeyEvent}
     >
-      {/* 48px Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[#111114] px-4">
+      {/* Header (wraps cleanly on narrow screens) */}
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-2 sm:px-4 sm:py-0">
         <div className="flex items-center gap-2 min-w-0">
           <Code2 className="h-4 w-4 shrink-0 text-[#FF6A3D]" />
           <h2 className="truncate font-[family-name:var(--font-display)] text-sm font-semibold tracking-tight text-[#FAFAFA]">
@@ -202,12 +202,12 @@ export function CodeEditorPane({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onRunAnalysis}
             disabled={code.trim().length === 0 || editorState === "loading"}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-2.5 text-xs font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+            className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-3 sm:px-2.5 text-xs font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
           >
             <Play className="h-3.5 w-3.5" />
             Analyze
@@ -219,7 +219,7 @@ export function CodeEditorPane({
               aria-expanded={dropdownOpen}
               onClick={() => setDropdownOpen((o) => !o)}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border bg-[#09090B] px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
+                "inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
                 dropdownOpen
                   ? "border-[#FF6A3D]"
                   : "border-[var(--line2)]",
@@ -306,7 +306,7 @@ export function CodeEditorPane({
             type="button"
             onClick={onClearCode}
             disabled={code.trim().length === 0}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] px-2.5 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[#FAFAFA]/[0.06] hover:text-[#FAFAFA] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+            className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[#FAFAFA]/[0.06] hover:text-[#FAFAFA] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
           >
             <Eraser className="h-3.5 w-3.5" />
             Clear
