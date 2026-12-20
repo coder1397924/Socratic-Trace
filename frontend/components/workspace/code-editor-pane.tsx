@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Eraser,
   Loader2,
@@ -23,6 +25,7 @@ interface CodeEditorPaneProps {
   onChangeCode: (value: string) => void;
   selectedLine: number | null;
   jumpNonce?: number;
+  fontSize?: 12 | 14 | 16;
   traceNodes?: TraceNode[];
   presets: SampleTracePreset[];
   activePresetId?: string;
@@ -31,6 +34,7 @@ interface CodeEditorPaneProps {
   errorMessage?: string | null;
   errorLine?: number | null;
   onDismissError: () => void;
+  onSelectIssue?: (nodeId: string, line: number) => void;
   onLoadSample: () => void;
   onClearCode: () => void;
   onRunAnalysis: () => void;
@@ -41,6 +45,7 @@ export function CodeEditorPane({
   onChangeCode,
   selectedLine,
   jumpNonce = 0,
+  fontSize = 14,
   traceNodes = [],
   presets,
   activePresetId,
@@ -49,6 +54,7 @@ export function CodeEditorPane({
   errorMessage,
   errorLine,
   onDismissError,
+  onSelectIssue,
   onLoadSample,
   onClearCode,
   onRunAnalysis,
@@ -60,7 +66,50 @@ export function CodeEditorPane({
   );
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [issueIndex, setIssueIndex] = useState(0);
+  const [issuesBannerDismissed, setIssuesBannerDismissed] = useState(false);
   const reducedMotion = useReducedMotion();
+
+  const issueNodes = useMemo(
+    () =>
+      traceNodes
+        .filter(
+          (n) =>
+            (n.severity === "error" || n.severity === "warning") &&
+            n.label !== "Live Execution Skipped (Syntax Error)" &&
+            n.label !== "Sandbox Policy Check",
+        )
+        .sort((a, b) => a.line - b.line),
+    [traceNodes],
+  );
+
+  useEffect(() => {
+    setIssueIndex(0);
+    setIssuesBannerDismissed(false);
+  }, [traceNodes]);
+
+  const syntaxCount = issueNodes.filter((n) =>
+    n.label.startsWith("Syntax Error"),
+  ).length;
+  const logicCount = issueNodes.length - syntaxCount;
+  const activeIssue = issueNodes[issueIndex] ?? issueNodes[0] ?? null;
+
+  const navigateIssue = (delta: number) => {
+    if (issueNodes.length === 0) return;
+    const nextIdx =
+      (issueIndex + delta + issueNodes.length) % issueNodes.length;
+    setIssueIndex(nextIdx);
+    const target = issueNodes[nextIdx];
+    if (target) {
+      if (onSelectIssue) {
+        onSelectIssue(target.id, target.line);
+      } else if (editorRef.current) {
+        editorRef.current.revealLineInCenter(target.line);
+        editorRef.current.setPosition({ lineNumber: target.line, column: 1 });
+        editorRef.current.focus();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!dropdownOpen) return;
@@ -314,17 +363,15 @@ export function CodeEditorPane({
         </div>
       </header>
 
-      {/* Error Banner */}
-      {(editorState === "error" || errorMessage) && (
+      {/* Diagnostic Banner (API Error OR Multi-Issue Summary with Prev/Next) */}
+      {editorState === "error" && errorMessage ? (
         <div
           role="alert"
           className="flex shrink-0 items-center justify-between gap-2 border-b border-[#EF4444]/40 bg-[#EF4444]/10 px-4 py-2 text-xs"
         >
           <div className="flex min-w-0 items-center gap-2 text-[#FAFAFA]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#EF4444]" />
-            <span className="truncate font-mono">
-              {errorMessage ?? "SyntaxError: invalid syntax near line 5"}
-            </span>
+            <span className="truncate font-mono">{errorMessage}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {errorLine && (
@@ -346,7 +393,75 @@ export function CodeEditorPane({
             </button>
           </div>
         </div>
-      )}
+      ) : !issuesBannerDismissed && issueNodes.length > 0 && activeIssue ? (
+        <div
+          role="status"
+          className={cn(
+            "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4 text-xs",
+            syntaxCount > 0
+              ? "border-[#EF4444]/40 bg-[#EF4444]/10"
+              : "border-[#F59E0B]/40 bg-[#F59E0B]/10",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2 text-[#FAFAFA]">
+            <AlertTriangle
+              className={cn(
+                "h-3.5 w-3.5 shrink-0",
+                syntaxCount > 0 ? "text-[#EF4444]" : "text-[#F59E0B]",
+              )}
+            />
+            <span className="font-medium">
+              Found {issueNodes.length} issue{issueNodes.length === 1 ? "" : "s"}
+              <span className="ml-1 text-[var(--muted)] font-normal">
+                (
+                {[
+                  syntaxCount > 0 ? `${syntaxCount} Syntax` : null,
+                  logicCount > 0 ? `${logicCount} Logic/Static` : null,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                )
+              </span>
+            </span>
+            <span className="hidden sm:inline text-[var(--subtle)]">·</span>
+            <span className="hidden sm:inline truncate font-mono text-[11px] text-[var(--muted)]">
+              {activeIssue.label}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded border border-[var(--line2)] bg-[#111114] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#FF6A3D]">
+              L{activeIssue.line} · {issueIndex + 1}/{issueNodes.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateIssue(-1)}
+              aria-label="Previous issue"
+              title="Previous issue"
+              className="flex h-6 w-6 items-center justify-center rounded border border-[var(--line2)] bg-[#111114] text-[#FAFAFA] hover:border-[#FF6A3D]/60"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateIssue(1)}
+              aria-label="Next issue"
+              title="Next issue"
+              className="flex h-6 w-6 items-center justify-center rounded border border-[var(--line2)] bg-[#111114] text-[#FAFAFA] hover:border-[#FF6A3D]/60"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIssuesBannerDismissed(true)}
+              aria-label="Dismiss issues banner"
+              className="rounded p-0.5 text-[var(--muted)] hover:text-[#FAFAFA]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Editor Body */}
       <div className="relative flex-1 min-h-0">
@@ -376,7 +491,7 @@ export function CodeEditorPane({
               }
               options={{
                 fontFamily: "var(--font-jetbrains-mono), monospace",
-                fontSize: 13,
+                fontSize,
                 lineHeight: 22,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,

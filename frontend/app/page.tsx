@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Menu } from "lucide-react";
 import {
   ResizableHandle,
@@ -11,18 +11,35 @@ import { SessionSidebar } from "@/components/layout/session-sidebar";
 import { CodeEditorPane } from "@/components/workspace/code-editor-pane";
 import { MisconceptionGraphPane } from "@/components/workspace/misconception-graph-pane";
 import { DryRunGateModal } from "@/components/workspace/dry-run-gate-modal";
+import { SettingsModal } from "@/components/workspace/settings-modal";
+import {
+  MisconceptionsView,
+  PatternLibraryView,
+  SocraticProbesView,
+  type LibraryPattern,
+} from "@/components/workspace/sidebar-views";
 import { SAMPLE_TRACE_PRESETS } from "@/lib/sample-traces";
 import { checkBackendHealth, fetchTraceAnalysis } from "@/lib/trace-api";
 import type {
   CustomTraceSession,
+  SidebarTab,
   TraceNode,
   TraceResponse,
   ViewState,
+  WorkspaceSettings,
 } from "@/lib/trace-types";
 import { cn } from "@/lib/utils";
 
 const VIEW_STATES: ViewState[] = ["ready", "loading", "empty", "error"];
 const CUSTOM_SESSIONS_STORAGE_KEY = "socratic-trace:custom-sessions:v1";
+const PRESET_HYPOTHESES_STORAGE_KEY = "socratic-trace:preset-hypotheses:v1";
+const SETTINGS_STORAGE_KEY = "socratic-trace:settings:v1";
+
+const DEFAULT_SETTINGS: WorkspaceSettings = {
+  strictRedundancy: true,
+  editorFontSize: 14,
+  autoOpenProbeDrawer: true,
+};
 
 function emptyTrace(traceId: string): TraceResponse {
   return {
@@ -39,10 +56,17 @@ export default function WorkspacePage() {
   const [customSessions, setCustomSessions] = useState<CustomTraceSession[]>(
     [],
   );
-  const [sessionsHydrated, setSessionsHydrated] = useState(false);
+  const [presetHypotheses, setPresetHypotheses] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
+  const [storageHydrated, setStorageHydrated] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<SidebarTab>("workspace");
   const [activeSessionId, setActiveSessionId] = useState(
     SAMPLE_TRACE_PRESETS[0].id,
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const activeCustomSession =
     customSessions.find((s) => s.id === activeSessionId) ?? null;
@@ -73,45 +97,68 @@ export default function WorkspacePage() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [editorErrorDismissed, setEditorErrorDismissed] = useState(false);
 
+  const refreshHealth = useCallback(() => {
+    setBackendStatus("checking");
+    void checkBackendHealth().then((ok) => {
+      setBackendStatus(ok ? "connected" : "offline");
+    });
+  }, []);
+
+  useEffect(() => {
+    refreshHealth();
+  }, [refreshHealth]);
+
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(CUSTOM_SESSIONS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as CustomTraceSession[];
-        if (Array.isArray(parsed)) {
-          setCustomSessions(parsed);
+      const rawSessions = window.localStorage.getItem(
+        CUSTOM_SESSIONS_STORAGE_KEY,
+      );
+      if (rawSessions) {
+        const parsed = JSON.parse(rawSessions) as CustomTraceSession[];
+        if (Array.isArray(parsed)) setCustomSessions(parsed);
+      }
+      const rawHyp = window.localStorage.getItem(PRESET_HYPOTHESES_STORAGE_KEY);
+      if (rawHyp) {
+        const parsedHyp = JSON.parse(rawHyp) as Record<
+          string,
+          Record<string, string>
+        >;
+        if (parsedHyp && typeof parsedHyp === "object") {
+          setPresetHypotheses(parsedHyp);
         }
+      }
+      const rawSettings = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (rawSettings) {
+        const parsedSettings = JSON.parse(rawSettings) as Partial<WorkspaceSettings>;
+        setSettings({ ...DEFAULT_SETTINGS, ...parsedSettings });
       }
     } catch {
       // ignore localStorage read errors
     } finally {
-      setSessionsHydrated(true);
+      setStorageHydrated(true);
     }
   }, []);
 
   useEffect(() => {
-    if (!sessionsHydrated) return;
+    if (!storageHydrated) return;
     try {
       window.localStorage.setItem(
         CUSTOM_SESSIONS_STORAGE_KEY,
         JSON.stringify(customSessions),
       );
+      window.localStorage.setItem(
+        PRESET_HYPOTHESES_STORAGE_KEY,
+        JSON.stringify(presetHypotheses),
+      );
+      window.localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify(settings),
+      );
     } catch {
       // ignore localStorage write errors
     }
-  }, [customSessions, sessionsHydrated]);
+  }, [customSessions, presetHypotheses, settings, storageHydrated]);
 
-  useEffect(() => {
-    let active = true;
-    void checkBackendHealth().then((ok) => {
-      if (active) setBackendStatus(ok ? "connected" : "offline");
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Responsive split orientation: horizontal on >=1024px, vertical on narrower screens
   const [isDesktop, setIsDesktop] = useState(true);
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -121,9 +168,35 @@ export default function WorkspacePage() {
     return () => mq.removeEventListener("change", update);
   }, []);
 
+  const displayedTrace = useMemo<TraceResponse>(() => {
+    if (settings.strictRedundancy) return liveTrace;
+    const keptNodes = liveTrace.nodes.filter(
+      (n) => !(n.type === "checkpoint" && n.severity === "info"),
+    );
+    const keptIds = new Set(keptNodes.map((n) => n.id));
+    return {
+      ...liveTrace,
+      nodes: keptNodes,
+      edges: liveTrace.edges.filter(
+        (e) => keptIds.has(e.source) && keptIds.has(e.target),
+      ),
+    };
+  }, [liveTrace, settings.strictRedundancy]);
+
   const runLiveTrace = useCallback(
-    async ({ openModal = false }: { openModal?: boolean } = {}) => {
-      if (code.trim().length === 0) {
+    async ({
+      openModal = false,
+      codeOverride,
+      sessionIdOverride,
+    }: {
+      openModal?: boolean;
+      codeOverride?: string;
+      sessionIdOverride?: string;
+    } = {}) => {
+      const targetCode = codeOverride ?? code;
+      const targetSessionId = sessionIdOverride ?? activeSessionId;
+
+      if (targetCode.trim().length === 0) {
         setViewState("empty");
         setApiError(null);
         if (openModal) setDryRunOpen(true);
@@ -136,24 +209,27 @@ export default function WorkspacePage() {
       setEditorErrorDismissed(false);
 
       try {
-        const result = await fetchTraceAnalysis(code);
+        const result = await fetchTraceAnalysis(targetCode);
         setBackendStatus("connected");
         setLiveTrace(result);
-        if (activeCustomSession) {
-          setCustomSessions((prev) =>
-            prev.map((s) =>
-              s.id === activeCustomSession.id
-                ? { ...s, code, trace: result }
-                : s,
-            ),
-          );
+        setCustomSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? { ...s, code: targetCode, trace: result }
+              : s,
+          ),
+        );
+        if (settings.autoOpenProbeDrawer) {
+          const focusNode =
+            result.nodes.find((n) => n.severity === "error") ??
+            result.nodes.find((n) => n.severity === "warning") ??
+            result.nodes[0];
+          setSelectedNodeId(focusNode?.id ?? null);
+          setSelectedLine(focusNode?.line ?? null);
+        } else {
+          setSelectedNodeId(null);
+          setSelectedLine(null);
         }
-        const focusNode =
-          result.nodes.find((n) => n.severity === "error") ??
-          result.nodes.find((n) => n.severity === "warning") ??
-          result.nodes[0];
-        setSelectedNodeId(focusNode?.id ?? null);
-        setSelectedLine(focusNode?.line ?? null);
         setViewState("ready");
       } catch (err) {
         setBackendStatus("offline");
@@ -165,51 +241,50 @@ export default function WorkspacePage() {
         setViewState("error");
       }
     },
-    [code, activeCustomSession],
+    [code, activeSessionId, settings.autoOpenProbeDrawer],
   );
 
-  const handleSelectPreset = useCallback(async (id: string) => {
-    const preset = SAMPLE_TRACE_PRESETS.find((p) => p.id === id);
-    if (!preset) return;
-    setActiveSessionId(id);
-    setCode(preset.code);
-    // Clear stale markers/nodes first, then auto-trace if backend is live
-    setSelectedNodeId(null);
-    setSelectedLine(null);
-    setLiveTrace({
-      trace_id: preset.trace.trace_id,
-      status: "ok",
-      language: "python",
-      nodes: [],
-      edges: [],
-      gate_checks: preset.trace.gate_checks,
-    });
-    setApiError(null);
-    setViewState("ready");
-    setEditorErrorDismissed(false);
+  const handleSelectPreset = useCallback(
+    async (id: string) => {
+      const preset = SAMPLE_TRACE_PRESETS.find((p) => p.id === id);
+      if (!preset) return;
+      setActiveTab("workspace");
+      setActiveSessionId(id);
+      setCode(preset.code);
+      setSelectedNodeId(null);
+      setSelectedLine(null);
+      setLiveTrace(emptyTrace(preset.trace.trace_id));
+      setApiError(null);
+      setViewState("ready");
+      setEditorErrorDismissed(false);
 
-    try {
-      const liveResult = await fetchTraceAnalysis(preset.code);
-      setBackendStatus("connected");
-      setLiveTrace(liveResult);
-      const focusNode =
-        liveResult.nodes.find((n) => n.severity === "error") ??
-        liveResult.nodes.find((n) => n.severity === "warning") ??
-        liveResult.nodes[0];
-      setSelectedNodeId(focusNode?.id ?? null);
-      setSelectedLine(focusNode?.line ?? null);
-    } catch {
-      setBackendStatus("offline");
-      // Backend offline: fall back to preset's built-in trace
-      setLiveTrace(preset.trace);
-      const fallbackNode =
-        preset.trace.nodes.find((n) => n.severity === "error") ??
-        preset.trace.nodes.find((n) => n.severity === "warning") ??
-        preset.trace.nodes[0];
-      setSelectedNodeId(fallbackNode?.id ?? null);
-      setSelectedLine(fallbackNode?.line ?? null);
-    }
-  }, []);
+      try {
+        const liveResult = await fetchTraceAnalysis(preset.code);
+        setBackendStatus("connected");
+        setLiveTrace(liveResult);
+        if (settings.autoOpenProbeDrawer) {
+          const focusNode =
+            liveResult.nodes.find((n) => n.severity === "error") ??
+            liveResult.nodes.find((n) => n.severity === "warning") ??
+            liveResult.nodes[0];
+          setSelectedNodeId(focusNode?.id ?? null);
+          setSelectedLine(focusNode?.line ?? null);
+        }
+      } catch {
+        setBackendStatus("offline");
+        setLiveTrace(preset.trace);
+        if (settings.autoOpenProbeDrawer) {
+          const fallbackNode =
+            preset.trace.nodes.find((n) => n.severity === "error") ??
+            preset.trace.nodes.find((n) => n.severity === "warning") ??
+            preset.trace.nodes[0];
+          setSelectedNodeId(fallbackNode?.id ?? null);
+          setSelectedLine(fallbackNode?.line ?? null);
+        }
+      }
+    },
+    [settings.autoOpenProbeDrawer],
+  );
 
   const handleNewTrace = useCallback(() => {
     const maxNum = customSessions.reduce((max, s) => {
@@ -227,6 +302,7 @@ export default function WorkspacePage() {
       createdAt: Date.now(),
     };
     setCustomSessions((prev) => [...prev, newSession]);
+    setActiveTab("workspace");
     setActiveSessionId(id);
     setCode("");
     setLiveTrace(emptyTrace(id));
@@ -242,22 +318,34 @@ export default function WorkspacePage() {
     (id: string) => {
       const session = customSessions.find((s) => s.id === id);
       if (!session) return;
+      setActiveTab("workspace");
       setActiveSessionId(id);
       setCode(session.code);
       const restoredTrace = session.trace ?? emptyTrace(id);
       setLiveTrace(restoredTrace);
-      const focusNode =
-        restoredTrace.nodes.find((n) => n.severity === "error") ??
-        restoredTrace.nodes.find((n) => n.severity === "warning") ??
-        restoredTrace.nodes[0];
-      setSelectedNodeId(focusNode?.id ?? null);
-      setSelectedLine(focusNode?.line ?? null);
+      if (settings.autoOpenProbeDrawer) {
+        const focusNode =
+          restoredTrace.nodes.find((n) => n.severity === "error") ??
+          restoredTrace.nodes.find((n) => n.severity === "warning") ??
+          restoredTrace.nodes[0];
+        setSelectedNodeId(focusNode?.id ?? null);
+        setSelectedLine(focusNode?.line ?? null);
+      } else {
+        setSelectedNodeId(null);
+        setSelectedLine(null);
+      }
       setApiError(null);
       setEditorErrorDismissed(false);
       setViewState("ready");
     },
-    [customSessions],
+    [customSessions, settings.autoOpenProbeDrawer],
   );
+
+  const handleRenameCustomSession = useCallback((id: string, title: string) => {
+    setCustomSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, title } : s)),
+    );
+  }, []);
 
   const handleDeleteCustomSession = useCallback(
     (id: string) => {
@@ -279,6 +367,19 @@ export default function WorkspacePage() {
     [customSessions, activeSessionId, handleSelectPreset],
   );
 
+  const handleResetSavedTraces = useCallback(() => {
+    setCustomSessions([]);
+    setPresetHypotheses({});
+    try {
+      window.localStorage.removeItem(CUSTOM_SESSIONS_STORAGE_KEY);
+      window.localStorage.removeItem(PRESET_HYPOTHESES_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setSettingsOpen(false);
+    void handleSelectPreset(SAMPLE_TRACE_PRESETS[0].id);
+  }, [handleSelectPreset]);
+
   const handleCodeChange = useCallback(
     (nextCode: string) => {
       setCode(nextCode);
@@ -293,18 +394,73 @@ export default function WorkspacePage() {
     [activeCustomSession],
   );
 
-  const handleSubmitHypothesis = useCallback(
-    (probeKey: string, thought: string) => {
-      if (!activeCustomSession) return;
-      setCustomSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeCustomSession.id
-            ? { ...s, hypotheses: { ...s.hypotheses, [probeKey]: thought } }
-            : s,
-        ),
-      );
+  const handleSaveHypothesisForSession = useCallback(
+    (sessionId: string, probeKey: string, thought: string) => {
+      const isCustom = customSessions.some((s) => s.id === sessionId);
+      if (isCustom) {
+        setCustomSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? { ...s, hypotheses: { ...s.hypotheses, [probeKey]: thought } }
+              : s,
+          ),
+        );
+      } else {
+        setPresetHypotheses((prev) => ({
+          ...prev,
+          [sessionId]: { ...(prev[sessionId] ?? {}), [probeKey]: thought },
+        }));
+      }
     },
-    [activeCustomSession],
+    [customSessions],
+  );
+
+  const handleJumpToSessionLine = useCallback(
+    (sessionId: string, line: number) => {
+      if (sessionId !== activeSessionId) {
+        const custom = customSessions.find((s) => s.id === sessionId);
+        if (custom) {
+          handleSelectCustomSession(custom.id);
+        }
+      }
+      setActiveTab("workspace");
+      if (!isDesktop) setMobileTab("code");
+      setSelectedLine(line);
+      setJumpNonce((n) => n + 1);
+    },
+    [activeSessionId, customSessions, handleSelectCustomSession, isDesktop],
+  );
+
+  const handleLoadPattern = useCallback(
+    (pattern: LibraryPattern) => {
+      if (pattern.presetId) {
+        void handleSelectPreset(pattern.presetId);
+        return;
+      }
+      const id = `custom_${Date.now()}_pattern`;
+      const newSession: CustomTraceSession = {
+        id,
+        title: pattern.title,
+        code: pattern.code,
+        trace: null,
+        hypotheses: {},
+        createdAt: Date.now(),
+      };
+      setCustomSessions((prev) => [...prev, newSession]);
+      setActiveTab("workspace");
+      setActiveSessionId(id);
+      setCode(pattern.code);
+      setLiveTrace(emptyTrace(id));
+      setSelectedNodeId(null);
+      setSelectedLine(null);
+      if (!isDesktop) setMobileTab("code");
+      void runLiveTrace({
+        openModal: false,
+        codeOverride: pattern.code,
+        sessionIdOverride: id,
+      });
+    },
+    [handleSelectPreset, isDesktop, runLiveTrace],
   );
 
   const handleSelectNode = (node: TraceNode | null) => {
@@ -327,29 +483,23 @@ export default function WorkspacePage() {
     setDryRunOpen(false);
   };
 
+  const activeHypotheses = activeCustomSession
+    ? activeCustomSession.hypotheses
+    : (presetHypotheses[activeSessionId] ?? {});
+
   const effectiveEditorState: ViewState =
     viewState === "error" && editorErrorDismissed ? "ready" : viewState;
-
-  const syntaxErrorNode =
-    liveTrace.status === "error"
-      ? liveTrace.nodes.find((n) => n.severity === "error")
-      : undefined;
 
   const editorBannerMessage =
     effectiveEditorState === "error"
       ? (apiError ?? "IndentationError: unexpected indent on line 5")
-      : !editorErrorDismissed && syntaxErrorNode
-        ? `${syntaxErrorNode.label}: ${syntaxErrorNode.summary}`
-        : null;
+      : null;
 
-  const editorBannerLine =
-    effectiveEditorState === "error"
-      ? 5
-      : (syntaxErrorNode?.line ?? null);
+  const editorBannerLine = effectiveEditorState === "error" ? 5 : null;
 
   return (
     <div className="flex min-h-screen lg:h-screen w-full max-w-full flex-col overflow-x-hidden overflow-y-auto lg:overflow-hidden bg-[#09090B] text-[#FAFAFA]">
-      {/* Compact Workspace Top Utility Strip (36px) */}
+      {/* Compact Workspace Top Utility Strip */}
       <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-1 sm:px-4 sm:py-0 text-xs">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <button
@@ -366,7 +516,7 @@ export default function WorkspacePage() {
           </span>
           <span className="hidden md:inline text-[var(--subtle)]">·</span>
           <span className="hidden md:inline truncate font-mono text-[11px] text-[var(--muted)]">
-            {liveTrace.trace_id}
+            {displayedTrace.trace_id}
           </span>
           <span
             title={
@@ -396,11 +546,9 @@ export default function WorkspacePage() {
           </span>
         </div>
 
-        {/* UI State Switcher for Ready / Loading / Empty / Error */}
+        {/* UI State Switcher */}
         <div className="hidden md:flex items-center gap-1.5">
-          <span className="hidden md:inline text-[11px] text-[var(--subtle)]">
-            State:
-          </span>
+          <span className="text-[11px] text-[var(--subtle)]">State:</span>
           <div className="flex items-center rounded-md border border-[var(--line2)] bg-[#09090B] p-0.5">
             {VIEW_STATES.map((s) => (
               <button
@@ -425,8 +573,8 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      {/* Mobile & Tablet (< 1024px) Segmented Tab Switcher */}
-      {!isDesktop && (
+      {/* Mobile & Tablet (< 1024px) Segmented Tab Switcher (Workspace only) */}
+      {!isDesktop && activeTab === "workspace" && (
         <div className="flex shrink-0 items-center border-b border-[var(--line)] bg-[#111114] px-3 py-1.5 lg:hidden">
           <div
             role="tablist"
@@ -441,8 +589,8 @@ export default function WorkspacePage() {
               className={cn(
                 "min-h-[36px] rounded-md px-3 text-xs font-medium transition-colors",
                 mobileTab === "code"
-                  ? "bg-[#111114] text-[#FF6A3D] border border-[#FF6A3D]/35"
-                  : "text-[var(--muted)] hover:text-[#FAFAFA] border border-transparent",
+                  ? "border border-[#FF6A3D]/35 bg-[#111114] text-[#FF6A3D]"
+                  : "border border-transparent text-[var(--muted)] hover:text-[#FAFAFA]",
               )}
             >
               Code
@@ -455,37 +603,64 @@ export default function WorkspacePage() {
               className={cn(
                 "inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium tabular-nums transition-colors",
                 mobileTab === "graph"
-                  ? "bg-[#111114] text-[#FF6A3D] border border-[#FF6A3D]/35"
-                  : "text-[var(--muted)] hover:text-[#FAFAFA] border border-transparent",
+                  ? "border border-[#FF6A3D]/35 bg-[#111114] text-[#FF6A3D]"
+                  : "border border-transparent text-[var(--muted)] hover:text-[#FAFAFA]",
               )}
             >
               <span>Graph</span>
               <span className="rounded-full bg-[#FAFAFA]/10 px-1.5 py-0.5 text-[10px] text-[#FAFAFA]">
-                {liveTrace.nodes.length}
+                {displayedTrace.nodes.length}
               </span>
             </button>
           </div>
         </div>
       )}
 
-      {/* 3-Pane Split Workspace (Desktop) / Scrollable Stacked Workspace (Mobile & Tablet) */}
+      {/* 3-Pane Split Workspace / Sidebar Views */}
       <div className="flex flex-1 flex-col md:flex-row lg:min-h-0 w-full lg:overflow-hidden">
         <SessionSidebar
           presets={SAMPLE_TRACE_PRESETS}
           customSessions={customSessions}
           activeSessionId={activeSessionId}
+          activeTab={activeTab}
           historyState={viewState === "error" && apiError ? "ready" : viewState}
+          backendStatus={backendStatus}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
+          onSelectTab={setActiveTab}
           onSelectPreset={(id) => void handleSelectPreset(id)}
           onSelectCustomSession={handleSelectCustomSession}
+          onRenameCustomSession={handleRenameCustomSession}
           onDeleteCustomSession={handleDeleteCustomSession}
           onNewTrace={handleNewTrace}
           onRetryHistory={() => setViewState("ready")}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefreshHealth={refreshHealth}
         />
 
         <main className="flex-1 min-w-0 lg:min-h-0">
-          {isDesktop ? (
+          {activeTab === "misconceptions" ? (
+            <MisconceptionsView
+              activeSessionId={activeSessionId}
+              activeTitle={activeTitle}
+              liveTrace={displayedTrace}
+              customSessions={customSessions}
+              onJumpToSessionLine={handleJumpToSessionLine}
+              onGoToWorkspace={() => setActiveTab("workspace")}
+            />
+          ) : activeTab === "probes" ? (
+            <SocraticProbesView
+              activeSessionId={activeSessionId}
+              activeTitle={activeTitle}
+              liveTrace={displayedTrace}
+              customSessions={customSessions}
+              activeHypotheses={activeHypotheses}
+              onSaveHypothesis={handleSaveHypothesisForSession}
+              onJumpToSessionLine={handleJumpToSessionLine}
+            />
+          ) : activeTab === "library" ? (
+            <PatternLibraryView onLoadPattern={handleLoadPattern} />
+          ) : isDesktop ? (
             <ResizablePanelGroup orientation="horizontal">
               <ResizablePanel defaultSize={48} minSize={28} border="right">
                 <CodeEditorPane
@@ -493,7 +668,8 @@ export default function WorkspacePage() {
                   onChangeCode={handleCodeChange}
                   selectedLine={selectedLine}
                   jumpNonce={jumpNonce}
-                  traceNodes={liveTrace.nodes}
+                  fontSize={settings.editorFontSize}
+                  traceNodes={displayedTrace.nodes}
                   presets={SAMPLE_TRACE_PRESETS}
                   activePresetId={activeSessionId}
                   onSelectPreset={(id) => void handleSelectPreset(id)}
@@ -501,6 +677,11 @@ export default function WorkspacePage() {
                   errorMessage={editorBannerMessage}
                   errorLine={editorBannerLine}
                   onDismissError={() => setEditorErrorDismissed(true)}
+                  onSelectIssue={(nodeId, line) => {
+                    setSelectedNodeId(nodeId);
+                    setSelectedLine(line);
+                    setJumpNonce((n) => n + 1);
+                  }}
                   onLoadSample={handleLoadSample}
                   onClearCode={handleClearCode}
                   onRunAnalysis={() => void runLiveTrace({ openModal: false })}
@@ -511,13 +692,15 @@ export default function WorkspacePage() {
 
               <ResizablePanel defaultSize={52} minSize={28}>
                 <MisconceptionGraphPane
-                  trace={liveTrace}
+                  trace={displayedTrace}
                   graphState={viewState}
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger="desktop"
-                  submittedHypotheses={activeCustomSession?.hypotheses}
-                  onSubmitHypothesis={handleSubmitHypothesis}
+                  submittedHypotheses={activeHypotheses}
+                  onSubmitHypothesis={(k, t) =>
+                    handleSaveHypothesisForSession(activeSessionId, k, t)
+                  }
                   onSelectNode={handleSelectNode}
                   onJumpToLine={(line) => {
                     setSelectedLine(line);
@@ -529,7 +712,7 @@ export default function WorkspacePage() {
               </ResizablePanel>
             </ResizablePanelGroup>
           ) : (
-            <div className="flex flex-col w-full">
+            <div className="flex w-full flex-col">
               <div
                 id="mobile-code-section"
                 className={cn(
@@ -542,7 +725,8 @@ export default function WorkspacePage() {
                   onChangeCode={handleCodeChange}
                   selectedLine={selectedLine}
                   jumpNonce={jumpNonce}
-                  traceNodes={liveTrace.nodes}
+                  fontSize={settings.editorFontSize}
+                  traceNodes={displayedTrace.nodes}
                   presets={SAMPLE_TRACE_PRESETS}
                   activePresetId={activeSessionId}
                   onSelectPreset={(id) => void handleSelectPreset(id)}
@@ -550,6 +734,11 @@ export default function WorkspacePage() {
                   errorMessage={editorBannerMessage}
                   errorLine={editorBannerLine}
                   onDismissError={() => setEditorErrorDismissed(true)}
+                  onSelectIssue={(nodeId, line) => {
+                    setSelectedNodeId(nodeId);
+                    setSelectedLine(line);
+                    setJumpNonce((n) => n + 1);
+                  }}
                   onLoadSample={handleLoadSample}
                   onClearCode={handleClearCode}
                   onRunAnalysis={() => {
@@ -560,19 +749,18 @@ export default function WorkspacePage() {
               </div>
               <div
                 id="mobile-graph-section"
-                className={cn(
-                  "w-full",
-                  mobileTab === "code" && "hidden",
-                )}
+                className={cn("w-full", mobileTab === "code" && "hidden")}
               >
                 <MisconceptionGraphPane
-                  trace={liveTrace}
+                  trace={displayedTrace}
                   graphState={viewState}
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger={mobileTab}
-                  submittedHypotheses={activeCustomSession?.hypotheses}
-                  onSubmitHypothesis={handleSubmitHypothesis}
+                  submittedHypotheses={activeHypotheses}
+                  onSubmitHypothesis={(k, t) =>
+                    handleSaveHypothesisForSession(activeSessionId, k, t)
+                  }
                   onSelectNode={handleSelectNode}
                   onJumpToLine={(line) => {
                     setMobileTab("code");
@@ -592,12 +780,22 @@ export default function WorkspacePage() {
       <DryRunGateModal
         open={dryRunOpen}
         onClose={() => setDryRunOpen(false)}
-        traceId={liveTrace.trace_id}
-        checks={liveTrace.gate_checks}
+        traceId={displayedTrace.trace_id}
+        checks={displayedTrace.gate_checks}
         gateState={viewState}
         errorMessage={apiError}
         onRetry={() => void runLiveTrace({ openModal: true })}
         onConfirmExecute={handleConfirmDryRun}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        onUpdateSettings={setSettings}
+        customSessionCount={customSessions.length}
+        onResetSavedTraces={handleResetSavedTraces}
       />
     </div>
   );

@@ -58,4 +58,12 @@ export interface CustomTraceSession {
   createdAt: number;
 }
 
+export type SidebarTab = "workspace" | "misconceptions" | "probes" | "library";
+
+export interface WorkspaceSettings {
+  strictRedundancy: boolean;
+  editorFontSize: 12 | 14 | 16;
+  autoOpenProbeDrawer: boolean;
+}
+
 export type ViewState = "ready" | "loading" | "empty" | "error";
