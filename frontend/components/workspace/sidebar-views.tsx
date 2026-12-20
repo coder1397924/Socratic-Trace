@@ -206,6 +206,7 @@ interface SocraticProbesViewProps {
   liveTrace: TraceResponse;
   customSessions: CustomTraceSession[];
   probeThreads: Record<string, ProbeThreadTurn[]>;
+  getProbeKey: (sessionId: string, traceId: string, nodeId: string) => string;
   evaluatingKey: string | null;
   evaluateError: string | null;
   onEvaluateSessionNode: (
@@ -223,6 +224,7 @@ export function SocraticProbesView({
   liveTrace,
   customSessions,
   probeThreads,
+  getProbeKey,
   evaluatingKey,
   evaluateError,
   onEvaluateSessionNode,
@@ -280,7 +282,11 @@ export function SocraticProbesView({
         ) : (
           <div className="flex flex-col gap-3">
             {items.map((item, idx) => {
-              const probeKey = `${item.traceId}:${item.node.id}`;
+              const probeKey = getProbeKey(
+                item.sessionId,
+                item.traceId,
+                item.node.id,
+              );
               const thread = probeThreads[probeKey] ?? [];
 
               return (

@@ -23,6 +23,7 @@ import {
   Network,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   X,
 } from "lucide-react";
@@ -44,10 +45,12 @@ interface MisconceptionGraphPaneProps {
   errorMessage?: string | null;
   selectedNodeId: string | null;
   fitTrigger?: string;
+  sessionKey?: string;
   probeThreads?: Record<string, ProbeThreadTurn[]>;
   evaluatingKey?: string | null;
   evaluateError?: string | null;
   onEvaluateNode?: (node: TraceNode, answer: string) => Promise<void>;
+  onClearThread?: (probeKey: string) => void;
   onSelectNode: (node: TraceNode | null) => void;
   onJumpToLine: (line: number) => void;
   onOpenDryRunGate: () => void;
@@ -183,10 +186,12 @@ export function MisconceptionGraphPane({
   errorMessage,
   selectedNodeId,
   fitTrigger = "",
+  sessionKey = "",
   probeThreads = {},
   evaluatingKey = null,
   evaluateError = null,
   onEvaluateNode,
+  onClearThread,
   onSelectNode,
   onJumpToLine,
   onOpenDryRunGate,
@@ -316,7 +321,9 @@ export function MisconceptionGraphPane({
   );
 
   const probeKey =
-    trace && selectedNode ? `${trace.trace_id}:${selectedNode.id}` : "";
+    trace && selectedNode
+      ? `${sessionKey || trace.trace_id}:${selectedNode.id}`
+      : "";
   const activeThread = probeKey ? (probeThreads[probeKey] ?? []) : [];
 
   return (
@@ -519,14 +526,27 @@ export function MisconceptionGraphPane({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onSelectNode(null)}
-                aria-label="Close probe drawer"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--line2)] hover:text-[#FAFAFA]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {activeThread.length > 0 && onClearThread && probeKey && (
+                  <button
+                    type="button"
+                    onClick={() => onClearThread(probeKey)}
+                    aria-label="Clear thread"
+                    title="Clear thread"
+                    className="flex h-6 w-6 items-center justify-center rounded border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--line2)] hover:text-[#FF6A3D]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectNode(null)}
+                  aria-label="Close probe drawer"
+                  className="flex h-6 w-6 items-center justify-center rounded border border-transparent text-[var(--muted)] transition-colors hover:border-[var(--line2)] hover:text-[#FAFAFA]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Threaded Socratic Evaluator Q&A */}

@@ -48,6 +48,15 @@ const DEFAULT_SETTINGS: WorkspaceSettings = {
   autoOpenProbeDrawer: true,
 };
 
+function hashCodeStr(str: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
 function emptyTrace(traceId: string): TraceResponse {
   return {
     trace_id: traceId,
@@ -122,23 +131,18 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     try {
+      let loadedCustomIds = new Set<string>();
       const rawSessions = window.localStorage.getItem(
         CUSTOM_SESSIONS_STORAGE_KEY,
       );
       if (rawSessions) {
         const parsed = JSON.parse(rawSessions) as CustomTraceSession[];
-        if (Array.isArray(parsed)) setCustomSessions(parsed);
-      }
-      const rawHyp = window.localStorage.getItem(PRESET_HYPOTHESES_STORAGE_KEY);
-      if (rawHyp) {
-        const parsedHyp = JSON.parse(rawHyp) as Record<
-          string,
-          Record<string, string>
-        >;
-        if (parsedHyp && typeof parsedHyp === "object") {
-          setPresetHypotheses(parsedHyp);
+        if (Array.isArray(parsed)) {
+          setCustomSessions(parsed);
+          loadedCustomIds = new Set(parsed.map((s) => s.id));
         }
       }
+      // Reset unsaved preset Q&A on hard refresh; only restore threads for saved custom sessions
       const rawThreads = window.localStorage.getItem(PROBE_THREADS_STORAGE_KEY);
       if (rawThreads) {
         const parsedThreads = JSON.parse(rawThreads) as Record<
@@ -146,7 +150,14 @@ export default function WorkspacePage() {
           ProbeThreadTurn[]
         >;
         if (parsedThreads && typeof parsedThreads === "object") {
-          setProbeThreads(parsedThreads);
+          const filtered: Record<string, ProbeThreadTurn[]> = {};
+          for (const [k, v] of Object.entries(parsedThreads)) {
+            const sessionPrefix = k.split(":")[0];
+            if (loadedCustomIds.has(sessionPrefix)) {
+              filtered[k] = v;
+            }
+          }
+          setProbeThreads(filtered);
         }
       }
       const rawSettings = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -244,6 +255,17 @@ export default function WorkspacePage() {
         const result = await fetchTraceAnalysis(targetCode);
         setBackendStatus("connected");
         setLiveTrace(result);
+        // Clear stale threads for this session when re-analyzing modified code
+        setProbeThreads((prev) => {
+          const next: Record<string, ProbeThreadTurn[]> = {};
+          const activePrefix = `${targetSessionId}:${hashCodeStr(targetCode)}:`;
+          for (const [k, v] of Object.entries(prev)) {
+            if (!k.startsWith(`${targetSessionId}:`) || k.startsWith(activePrefix)) {
+              next[k] = v;
+            }
+          }
+          return next;
+        });
         setCustomSessions((prev) =>
           prev.map((s) =>
             s.id === targetSessionId
@@ -286,6 +308,13 @@ export default function WorkspacePage() {
       setSelectedNodeId(null);
       setSelectedLine(null);
       setLiveTrace(emptyTrace(preset.trace.trace_id));
+      setProbeThreads((prev) => {
+        const next: Record<string, ProbeThreadTurn[]> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!k.startsWith(`${id}:`)) next[k] = v;
+        }
+        return next;
+      });
       setApiError(null);
       setViewState("ready");
       setEditorErrorDismissed(false);
@@ -449,6 +478,27 @@ export default function WorkspacePage() {
     [customSessions],
   );
 
+  const activeSessionKey = `${activeSessionId}:${hashCodeStr(code)}`;
+
+  const getProbeKey = useCallback(
+    (sessionId: string, traceId: string, nodeId: string) => {
+      const sessionCode =
+        sessionId === activeSessionId
+          ? code
+          : (customSessions.find((s) => s.id === sessionId)?.code ?? "");
+      return `${sessionId}:${hashCodeStr(sessionCode || traceId)}:${nodeId}`;
+    },
+    [activeSessionId, code, customSessions],
+  );
+
+  const handleClearThread = useCallback((probeKey: string) => {
+    setProbeThreads((prev) => {
+      const next = { ...prev };
+      delete next[probeKey];
+      return next;
+    });
+  }, []);
+
   const handleEvaluateSessionNode = useCallback(
     async (
       sessionId: string,
@@ -456,7 +506,7 @@ export default function WorkspacePage() {
       node: TraceNode,
       userAnswer: string,
     ) => {
-      const probeKey = `${traceId}:${node.id}`;
+      const probeKey = getProbeKey(sessionId, traceId, node.id);
       const existing = probeThreads[probeKey] ?? [];
       const history: EvaluateHistoryTurn[] = [];
       for (const turn of existing) {
@@ -507,6 +557,7 @@ export default function WorkspacePage() {
       }
     },
     [
+      getProbeKey,
       probeThreads,
       activeSessionId,
       code,
@@ -573,6 +624,13 @@ export default function WorkspacePage() {
 
   const handleClearCode = () => {
     handleCodeChange("");
+    setProbeThreads((prev) => {
+      const next: Record<string, ProbeThreadTurn[]> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(`${activeSessionId}:`)) next[k] = v;
+      }
+      return next;
+    });
     setSelectedNodeId(null);
     setSelectedLine(null);
     setApiError(null);
@@ -754,6 +812,7 @@ export default function WorkspacePage() {
               liveTrace={displayedTrace}
               customSessions={customSessions}
               probeThreads={probeThreads}
+              getProbeKey={getProbeKey}
               evaluatingKey={evaluatingKey}
               evaluateError={evaluateError}
               onEvaluateSessionNode={handleEvaluateSessionNode}
@@ -798,9 +857,11 @@ export default function WorkspacePage() {
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger="desktop"
+                  sessionKey={activeSessionKey}
                   probeThreads={probeThreads}
                   evaluatingKey={evaluatingKey}
                   evaluateError={evaluateError}
+                  onClearThread={handleClearThread}
                   onEvaluateNode={(node, answer) =>
                     handleEvaluateSessionNode(
                       activeSessionId,
@@ -865,9 +926,11 @@ export default function WorkspacePage() {
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger={mobileTab}
+                  sessionKey={activeSessionKey}
                   probeThreads={probeThreads}
                   evaluatingKey={evaluatingKey}
                   evaluateError={evaluateError}
+                  onClearThread={handleClearThread}
                   onEvaluateNode={(node, answer) =>
                     handleEvaluateSessionNode(
                       activeSessionId,
