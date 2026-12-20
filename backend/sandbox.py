@@ -159,9 +159,8 @@ class ReturnEvent:
 @dataclass
 class SandboxResult:
     parsed_ast: ast.Module | None = None
-    syntax_error: tuple[int, str] | None = None
-    security_error: tuple[int, str] | None = None
-    restricted_module: str | None = None
+    syntax_errors: list[tuple[int, str]] = field(default_factory=list)
+    security_errors: list[tuple[int, str, str | None]] = field(default_factory=list)
     runtime_error: tuple[int, str, str] | None = None  # (line, exc_type, message)
     timed_out: bool = False
     step_limit_exceeded: bool = False
@@ -208,37 +207,106 @@ def _safe_import(
     return builtins.__import__(name, globals, locals, fromlist, level)
 
 
-def _validate_ast_safety(tree: ast.AST) -> None:
+def _collect_ast_security_errors(
+    tree: ast.AST,
+) -> list[tuple[int, str, str | None]]:
+    errors: list[tuple[int, str, str | None]] = []
+    seen: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 1)
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".")[0]
                 if root not in SAFE_MODULES:
-                    raise SandboxSecurityError(
-                        f"You cannot use the '{root}' module in the SocraticTrace sandbox.",
-                        line=line,
-                        restricted_module=root,
-                    )
-        if isinstance(node, ast.ImportFrom):
+                    key = (line, f"mod:{root}")
+                    if key not in seen:
+                        seen.add(key)
+                        errors.append(
+                            (
+                                line,
+                                f"You cannot use the '{root}' module in the SocraticTrace sandbox.",
+                                root,
+                            )
+                        )
+        elif isinstance(node, ast.ImportFrom):
             root = (node.module or "").split(".")[0]
             if node.level != 0 or not root or root not in SAFE_MODULES:
                 mod_name = root or "<relative>"
-                raise SandboxSecurityError(
-                    f"You cannot use the '{mod_name}' module in the SocraticTrace sandbox.",
-                    line=line,
-                    restricted_module=mod_name,
+                key = (line, f"mod:{mod_name}")
+                if key not in seen:
+                    seen.add(key)
+                    errors.append(
+                        (
+                            line,
+                            f"You cannot use the '{mod_name}' module in the SocraticTrace sandbox.",
+                            mod_name,
+                        )
+                    )
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
+            key = (line, f"attr:{node.attr}")
+            if key not in seen:
+                seen.add(key)
+                errors.append(
+                    (
+                        line,
+                        f"Access to restricted attribute '{node.attr}' is disabled.",
+                        None,
+                    )
                 )
-        if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
-            raise SandboxSecurityError(
-                f"Access to restricted attribute '{node.attr}' is disabled.",
-                line=line,
-            )
-        if isinstance(node, ast.Name) and node.id in FORBIDDEN_BUILTINS:
-            raise SandboxSecurityError(
-                f"Call or reference to restricted builtin '{node.id}' is disabled.",
-                line=line,
-            )
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_BUILTINS:
+            key = (line, f"builtin:{node.id}")
+            if key not in seen:
+                seen.add(key)
+                errors.append(
+                    (
+                        line,
+                        f"Call or reference to restricted builtin '{node.id}' is disabled.",
+                        None,
+                    )
+                )
+    return errors
+
+
+_COLON_HEADER_PREFIXES = (
+    "def ",
+    "async def ",
+    "if ",
+    "elif ",
+    "else",
+    "for ",
+    "async for ",
+    "while ",
+    "try",
+    "except",
+    "finally",
+    "with ",
+    "async with ",
+    "class ",
+)
+
+
+def _patch_syntax_line(lines: list[str], err_line: int, tried_colon: set[int]) -> bool:
+    """Best-effort patch of a broken line while preserving exact line count."""
+    idx = err_line - 1
+    if idx < 0 or idx >= len(lines):
+        return False
+    raw = lines[idx]
+    stripped = raw.strip()
+    indent = raw[: len(raw) - len(raw.lstrip(" \t"))]
+
+    if (
+        err_line not in tried_colon
+        and stripped.startswith(_COLON_HEADER_PREFIXES)
+        and not stripped.endswith(":")
+    ):
+        tried_colon.add(err_line)
+        lines[idx] = raw.rstrip() + ":"
+        return True
+
+    if stripped == "pass":
+        return False
+    lines[idx] = f"{indent}pass"
+    return True
 
 
 def run_sandboxed_trace(
@@ -248,18 +316,34 @@ def run_sandboxed_trace(
 ) -> SandboxResult:
     result = SandboxResult()
 
-    try:
-        tree = ast.parse(code, filename="<student_trace>", mode="exec")
-        result.parsed_ast = tree
-    except SyntaxError as exc:
-        result.syntax_error = (exc.lineno or 1, exc.msg or "invalid syntax")
-        return result
+    repaired_lines = code.splitlines()
+    tried_colon: set[int] = set()
+    tree: ast.Module | None = None
 
-    try:
-        _validate_ast_safety(tree)
-    except SandboxSecurityError as exc:
-        result.security_error = (exc.line, str(exc))
-        result.restricted_module = exc.restricted_module
+    for _ in range(10):
+        candidate = "\n".join(repaired_lines)
+        try:
+            tree = ast.parse(candidate, filename="<student_trace>", mode="exec")
+            break
+        except SyntaxError as exc:
+            err_line = exc.lineno or 1
+            err_msg = exc.msg or "invalid syntax"
+            if not any(ln == err_line for ln, _ in result.syntax_errors):
+                result.syntax_errors.append((err_line, err_msg))
+            if not _patch_syntax_line(repaired_lines, err_line, tried_colon):
+                # Fallback: try masking the previous line if error was reported on next line
+                if err_line > 1 and _patch_syntax_line(
+                    repaired_lines, err_line - 1, tried_colon
+                ):
+                    continue
+                break
+
+    result.parsed_ast = tree
+    if tree is not None:
+        result.security_errors = _collect_ast_security_errors(tree)
+
+    # Skip live sys.settrace execution if original code had syntax errors or security blocks
+    if result.syntax_errors or result.security_errors or tree is None:
         return result
 
     compiled = compile(tree, "<student_trace>", "exec")

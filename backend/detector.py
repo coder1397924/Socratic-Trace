@@ -460,6 +460,34 @@ def _find_static_builtin_returns(tree: ast.Module) -> list[tuple[int, str, str]]
     return hits
 
 
+def _find_static_loop_stalls(tree: ast.Module) -> list[tuple[int, str, str]]:
+    """Detect static pointer-stall patterns like `while left < right:` with `left = mid`."""
+    hits: list[tuple[int, str, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.While) and isinstance(node.test, ast.Compare):
+            if (
+                len(node.test.ops) == 1
+                and isinstance(node.test.ops[0], ast.Lt)
+                and isinstance(node.test.left, ast.Name)
+                and len(node.test.comparators) == 1
+                and isinstance(node.test.comparators[0], ast.Name)
+            ):
+                left_var = node.test.left.id
+                right_var = node.test.comparators[0].id
+                for inner in ast.walk(node):
+                    if (
+                        isinstance(inner, ast.Assign)
+                        and len(inner.targets) == 1
+                        and isinstance(inner.targets[0], ast.Name)
+                        and isinstance(inner.value, ast.Name)
+                    ):
+                        lhs = inner.targets[0].id
+                        rhs = inner.value.id
+                        if lhs in {left_var, right_var} and rhs != lhs:
+                            hits.append((inner.lineno, lhs, rhs))
+    return hits
+
+
 def _find_loop_info(tree: ast.Module, hot_lines: dict[int, int]) -> tuple[int | None, int | None]:
     """Locate the hottest loop header line and the most-executed assignment inside it."""
     best_loop_line: int | None = None
@@ -511,95 +539,185 @@ def analyze_trace(code: str, language: str, sandbox: SandboxResult) -> TraceResp
     code_lines = code.splitlines()
     total_lines = max(len(code_lines), 1)
 
-    # 1. Syntax Error
-    if sandbox.syntax_error is not None:
-        err_line, err_msg = sandbox.syntax_error
-        nodes = [
-            TraceNode(
-                id="n1",
-                type="misconception",
-                line=err_line,
-                label=f"Syntax Error on Line {err_line}",
-                summary=(
-                    f"Python could not parse line {err_line} ({err_msg}). "
-                    "Check matching delimiters, colons, or indentation level at this line."
-                ),
-                severity="error",
-                position=Position(x=80, y=100),
-            )
-        ]
-        gate_checks = [
-            GateCheck(
-                id="syntax",
-                label="Python AST Syntax Valid",
-                status="fail",
-                message=f"SyntaxError at line {err_line}: {err_msg}.",
-            ),
-            GateCheck(
-                id="anchors",
-                label="Misconception Anchors Linked",
-                status="warn",
-                message=f"1 diagnostic node anchored to line {err_line}; execution trace skipped.",
-            ),
-            GateCheck(
-                id="budget",
-                label="Sandbox Step & Token Budget",
-                status="pass",
-                message="0 sandbox steps consumed (stopped at parse stage).",
-            ),
-        ]
-        return TraceResponse(
-            trace_id=trace_id,
-            status="error",
-            language="python",
-            nodes=nodes,
-            edges=[],
-            gate_checks=gate_checks,
-        )
+    # 1 & 2. Single-Pass Syntax + Security + Static AST Collection (when live execution is skipped)
+    if sandbox.syntax_errors or sandbox.security_errors:
+        collected: list[tuple[int, str, str, str, str, str]] = []
+        # tuple: (line, node_type, severity, label, summary, edge_label)
 
-    # 2. Security Error
-    if sandbox.security_error is not None:
-        sec_line, sec_msg = sandbox.security_error
-        if sandbox.restricted_module:
-            mod = sandbox.restricted_module
-            label = f"Restricted Module: {mod}"
-            summary = (
-                f"You cannot use the '{mod}' module in the SocraticTrace sandbox. "
-                "Can you express this logic using standard Python data structures or an allowed stdlib module?"
+        for err_line, err_msg in sandbox.syntax_errors:
+            collected.append(
+                (
+                    err_line,
+                    "misconception",
+                    "error",
+                    f"Syntax Error on Line {err_line}",
+                    (
+                        f"Python could not parse line {err_line} ({err_msg}). "
+                        "Check matching delimiters, colons, or indentation level at this line."
+                    ),
+                    "syntax error",
+                )
             )
+
+        for sec_line, sec_msg, mod in sandbox.security_errors:
+            if mod:
+                label = f"Restricted Module: {mod}"
+                summary = (
+                    f"You cannot use the '{mod}' module in the SocraticTrace sandbox. "
+                    "Can you express this logic using standard Python data structures or an allowed stdlib module?"
+                )
+                edge_label = f"blocked {mod}"
+            else:
+                label = "Restricted Sandbox Operation"
+                summary = f"{sec_msg} Can you express this logic using standard Python data structures?"
+                edge_label = "restricted"
+            collected.append(
+                (sec_line, "misconception", "error", label, summary, edge_label)
+            )
+
+        tree = sandbox.parsed_ast
+        if tree is not None:
+            for ret_line, func_name, builtin_name in _find_static_builtin_returns(tree):
+                collected.append(
+                    (
+                        ret_line,
+                        "misconception",
+                        "warning",
+                        f"Built-in Returned Instead of Value (Line {ret_line})",
+                        (
+                            f"Line {ret_line} in '{func_name}' returns the built-in '{builtin_name}' itself. "
+                            "Did you intend to return a local variable or computed result instead of the built-in name?"
+                        ),
+                        f"returns {builtin_name}",
+                    )
+                )
+
+            for stall_line, lhs, rhs in _find_static_loop_stalls(tree):
+                collected.append(
+                    (
+                        stall_line,
+                        "misconception",
+                        "error",
+                        f"Potential Loop Pointer Stall (Line {stall_line})",
+                        (
+                            f"At line {stall_line}, '{lhs}' is assigned directly to '{rhs}' inside a '<' loop. "
+                            f"If '{rhs}' equals '{lhs}' on a 2-element window, does the search interval shrink?"
+                        ),
+                        "pointer stall",
+                    )
+                )
+
+            for f in _find_redundant_patterns(tree):
+                # Avoid duplicating a line already masked as a syntax error
+                if any(ln == f.line for ln, _ in sandbox.syntax_errors):
+                    continue
+                collected.append(
+                    (
+                        f.line,
+                        f.node_type,
+                        f.severity,
+                        f.label,
+                        f.summary,
+                        f.edge_label,
+                    )
+                )
+
+        collected.sort(key=lambda item: item[0])
+
+        # Fast-path: if there is a single security error and no syntax/static findings, keep clean root node
+        if (
+            not sandbox.syntax_errors
+            and len(collected) == 1
+            and sandbox.security_errors
+        ):
+            ln, ntype, sev, lbl, summ, _ = collected[0]
+            nodes = [
+                TraceNode(
+                    id="n1",
+                    type=ntype,  # type: ignore[arg-type]
+                    line=ln,
+                    label=lbl,
+                    summary=summ,
+                    severity=sev,  # type: ignore[arg-type]
+                    position=Position(x=80, y=100),
+                )
+            ]
+            edges: list[TraceEdge] = []
         else:
-            label = "Restricted Sandbox Operation"
-            summary = f"{sec_msg} Can you express this logic using standard Python data structures?"
-
-        nodes = [
-            TraceNode(
-                id="n1",
-                type="misconception",
-                line=sec_line,
-                label=label,
-                summary=summary,
-                severity="error",
-                position=Position(x=80, y=100),
+            skip_reason = (
+                "Live sys.settrace execution was skipped due to syntax errors; static AST checks completed."
+                if sandbox.syntax_errors
+                else "Live sys.settrace execution was halted by sandbox policy; static AST checks completed."
             )
-        ]
+            nodes = [
+                TraceNode(
+                    id="n1",
+                    type="checkpoint",
+                    line=collected[0][0] if collected else 1,
+                    label=(
+                        "Live Execution Skipped (Syntax Error)"
+                        if sandbox.syntax_errors
+                        else "Sandbox Policy Check"
+                    ),
+                    summary=skip_reason,
+                    severity="warning",
+                    position=Position(x=40, y=90),
+                )
+            ]
+            edges = []
+            for idx, (ln, ntype, sev, lbl, summ, elabel) in enumerate(collected):
+                nid = f"n{idx + 2}"
+                nodes.append(
+                    TraceNode(
+                        id=nid,
+                        type=ntype,  # type: ignore[arg-type]
+                        line=ln,
+                        label=lbl,
+                        summary=summ,
+                        severity=sev,  # type: ignore[arg-type]
+                        position=Position(x=360, y=20 + idx * 165),
+                    )
+                )
+                edges.append(
+                    TraceEdge(
+                        id=f"e1-{idx + 2}",
+                        source="n1",
+                        target=nid,
+                        animated=sev in {"error", "warning"},
+                        label=elabel,
+                    )
+                )
+
+        syntax_status = "fail" if sandbox.syntax_errors else "pass"
+        syntax_msg = (
+            f"{len(sandbox.syntax_errors)} syntax error(s) found (lines {', '.join(str(ln) for ln, _ in sandbox.syntax_errors)})."
+            if sandbox.syntax_errors
+            else f"Parsed {total_lines} lines cleanly."
+        )
+        budget_status = "fail" if sandbox.security_errors else "pass"
+        budget_msg = (
+            "Execution halted by sandbox security policy."
+            if sandbox.security_errors
+            else "0 sandbox steps consumed; static AST analysis completed."
+        )
         gate_checks = [
             GateCheck(
                 id="syntax",
                 label="Python AST Syntax Valid",
-                status="pass",
-                message=f"Parsed {total_lines} lines cleanly.",
+                status=syntax_status,  # type: ignore[arg-type]
+                message=syntax_msg,
             ),
             GateCheck(
                 id="anchors",
                 label="Misconception Anchors Linked",
                 status="warn",
-                message=f"Blocked unsafe operation on line {sec_line}.",
+                message=f"{len(collected)} diagnostic node(s) anchored across lines {', '.join(str(c[0]) for c in collected)}.",
             ),
             GateCheck(
                 id="budget",
                 label="Sandbox Step & Token Budget",
-                status="fail",
-                message="Execution halted by sandbox security policy.",
+                status=budget_status,  # type: ignore[arg-type]
+                message=budget_msg,
             ),
         ]
         return TraceResponse(
@@ -607,7 +725,7 @@ def analyze_trace(code: str, language: str, sandbox: SandboxResult) -> TraceResp
             status="error",
             language="python",
             nodes=nodes,
-            edges=[],
+            edges=edges,
             gate_checks=gate_checks,
         )
 
