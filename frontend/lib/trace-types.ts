@@ -66,4 +66,37 @@ export interface WorkspaceSettings {
   autoOpenProbeDrawer: boolean;
 }
 
+export type EvaluateVerdict = "correct" | "partial" | "incorrect";
+export type EvaluateAction = "implement_fix" | "follow_up_question";
+
+export interface EvaluateHistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface EvaluateRequest {
+  code: string;
+  line: number;
+  node_title: string;
+  question: string;
+  user_answer: string;
+  trace_context?: string;
+  history: EvaluateHistoryTurn[];
+}
+
+export interface EvaluateResponse {
+  verdict: EvaluateVerdict;
+  feedback: string;
+  action: EvaluateAction;
+  follow_up_question: string | null;
+  fix_hint: string | null;
+}
+
+export interface ProbeThreadTurn {
+  id: string;
+  userAnswer: string;
+  evaluation: EvaluateResponse;
+  createdAt: number;
+}
+
 export type ViewState = "ready" | "loading" | "empty" | "error";

@@ -17,21 +17,19 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
-  ArrowUpRight,
   CheckCircle2,
   GitBranch,
   HelpCircle,
-  Lock,
   Network,
   Play,
   RefreshCw,
-  Send,
   ShieldAlert,
-  Sparkles,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ProbeThread } from "@/components/workspace/probe-thread";
 import type {
+  ProbeThreadTurn,
   TraceNode,
   TraceResponse,
   TraceSeverity,
@@ -46,8 +44,10 @@ interface MisconceptionGraphPaneProps {
   errorMessage?: string | null;
   selectedNodeId: string | null;
   fitTrigger?: string;
-  submittedHypotheses?: Record<string, string>;
-  onSubmitHypothesis?: (probeKey: string, thought: string) => void;
+  probeThreads?: Record<string, ProbeThreadTurn[]>;
+  evaluatingKey?: string | null;
+  evaluateError?: string | null;
+  onEvaluateNode?: (node: TraceNode, answer: string) => Promise<void>;
   onSelectNode: (node: TraceNode | null) => void;
   onJumpToLine: (line: number) => void;
   onOpenDryRunGate: () => void;
@@ -183,16 +183,16 @@ export function MisconceptionGraphPane({
   errorMessage,
   selectedNodeId,
   fitTrigger = "",
-  submittedHypotheses,
-  onSubmitHypothesis,
+  probeThreads = {},
+  evaluatingKey = null,
+  evaluateError = null,
+  onEvaluateNode,
   onSelectNode,
   onJumpToLine,
   onOpenDryRunGate,
   onRetryAnalysis,
 }: MisconceptionGraphPaneProps) {
   const [filter, setFilter] = useState<GraphFilter>("all");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [submitted, setSubmitted] = useState<Record<string, string>>({});
   const reducedMotion = useReducedMotion();
 
   const counts = useMemo(() => {
@@ -317,18 +317,7 @@ export function MisconceptionGraphPane({
 
   const probeKey =
     trace && selectedNode ? `${trace.trace_id}:${selectedNode.id}` : "";
-  const currentDraft = probeKey ? (drafts[probeKey] ?? "") : "";
-  const lockedThought = probeKey
-    ? (submittedHypotheses?.[probeKey] ?? submitted[probeKey])
-    : undefined;
-
-  const handleSubmitThought = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = currentDraft.trim();
-    if (!probeKey || trimmed.length === 0) return;
-    setSubmitted((prev) => ({ ...prev, [probeKey]: trimmed }));
-    onSubmitHypothesis?.(probeKey, trimmed);
-  };
+  const activeThread = probeKey ? (probeThreads[probeKey] ?? []) : [];
 
   return (
     <section
@@ -540,61 +529,20 @@ export function MisconceptionGraphPane({
               </button>
             </div>
 
-            {/* Hypothesis Input / Locked Thought + Follow-Up Nudge */}
-            <div className="mt-3 flex flex-col gap-2">
-              {!lockedThought ? (
-                <form
-                  onSubmit={handleSubmitThought}
-                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={currentDraft}
-                    onChange={(e) =>
-                      setDrafts((prev) => ({
-                        ...prev,
-                        [probeKey]: e.target.value,
-                      }))
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key !== "Escape") e.stopPropagation();
-                    }}
-                    placeholder="Type your hypothesis before checking..."
-                    className="st-input min-h-[36px] sm:min-h-0 sm:h-8 flex-1 rounded-md px-3 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={currentDraft.trim().length === 0}
-                    className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#FF6A3D] px-3 text-xs font-semibold text-[#09090B] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
-                  >
-                    <Send className="h-3 w-3" />
-                    Submit Thought
-                  </button>
-                </form>
-              ) : (
-                <div className="flex flex-col gap-2 rounded-lg border border-[#FF6A3D]/35 bg-[#09090B] p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--muted)]">
-                      <Lock className="h-3 w-3 shrink-0 text-[#FF6A3D]" />
-                      Your hypothesis:
-                      <span className="text-[#FAFAFA]">&ldquo;{lockedThought}&rdquo;</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onJumpToLine(selectedNode.line)}
-                      className="inline-flex min-h-[36px] sm:min-h-0 sm:h-6 shrink-0 items-center gap-1 rounded border border-[#FF6A3D]/40 bg-[#FF6A3D]/12 px-2.5 sm:px-2 text-[11px] font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/22"
-                    >
-                      Jump to Line {selectedNode.line}
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <div className="flex items-start gap-2 text-xs leading-relaxed text-[#FAFAFA]">
-                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6A3D]" />
-                    <span>{getFollowUpNudge(selectedNode)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Threaded Socratic Evaluator Q&A */}
+            <ProbeThread
+              thread={activeThread}
+              isEvaluating={Boolean(probeKey && evaluatingKey === probeKey)}
+              errorMessage={probeKey && evaluatingKey === null ? evaluateError : null}
+              line={selectedNode.line}
+              submitLabel="Submit Thought"
+              onSubmitAnswer={async (answer) => {
+                if (onEvaluateNode) {
+                  await onEvaluateNode(selectedNode, answer);
+                }
+              }}
+              onGoToEditor={onJumpToLine}
+            />
           </motion.div>
         )}
       </AnimatePresence>

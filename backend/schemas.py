@@ -44,3 +44,26 @@ class TraceResponse(BaseModel):
     nodes: list[TraceNode]
     edges: list[TraceEdge]
     gate_checks: list[GateCheck]
+
+
+class EvaluateHistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class EvaluateRequest(BaseModel):
+    code: str
+    line: int
+    node_title: str
+    question: str
+    user_answer: str
+    trace_context: str = ""
+    history: list[EvaluateHistoryTurn] = Field(default_factory=list)
+
+
+class EvaluateResponse(BaseModel):
+    verdict: Literal["correct", "partial", "incorrect"]
+    feedback: str
+    action: Literal["implement_fix", "follow_up_question"]
+    follow_up_question: str | None = None
+    fix_hint: str | None = None

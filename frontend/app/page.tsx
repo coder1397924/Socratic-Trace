@@ -19,9 +19,15 @@ import {
   type LibraryPattern,
 } from "@/components/workspace/sidebar-views";
 import { SAMPLE_TRACE_PRESETS } from "@/lib/sample-traces";
-import { checkBackendHealth, fetchTraceAnalysis } from "@/lib/trace-api";
+import {
+  checkBackendHealth,
+  evaluateSocraticAnswer,
+  fetchTraceAnalysis,
+} from "@/lib/trace-api";
 import type {
   CustomTraceSession,
+  EvaluateHistoryTurn,
+  ProbeThreadTurn,
   SidebarTab,
   TraceNode,
   TraceResponse,
@@ -33,6 +39,7 @@ import { cn } from "@/lib/utils";
 const VIEW_STATES: ViewState[] = ["ready", "loading", "empty", "error"];
 const CUSTOM_SESSIONS_STORAGE_KEY = "socratic-trace:custom-sessions:v1";
 const PRESET_HYPOTHESES_STORAGE_KEY = "socratic-trace:preset-hypotheses:v1";
+const PROBE_THREADS_STORAGE_KEY = "socratic-trace:probe-threads:v1";
 const SETTINGS_STORAGE_KEY = "socratic-trace:settings:v1";
 
 const DEFAULT_SETTINGS: WorkspaceSettings = {
@@ -59,6 +66,11 @@ export default function WorkspacePage() {
   const [presetHypotheses, setPresetHypotheses] = useState<
     Record<string, Record<string, string>>
   >({});
+  const [probeThreads, setProbeThreads] = useState<
+    Record<string, ProbeThreadTurn[]>
+  >({});
+  const [evaluatingKey, setEvaluatingKey] = useState<string | null>(null);
+  const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
   const [storageHydrated, setStorageHydrated] = useState(false);
 
@@ -127,6 +139,16 @@ export default function WorkspacePage() {
           setPresetHypotheses(parsedHyp);
         }
       }
+      const rawThreads = window.localStorage.getItem(PROBE_THREADS_STORAGE_KEY);
+      if (rawThreads) {
+        const parsedThreads = JSON.parse(rawThreads) as Record<
+          string,
+          ProbeThreadTurn[]
+        >;
+        if (parsedThreads && typeof parsedThreads === "object") {
+          setProbeThreads(parsedThreads);
+        }
+      }
       const rawSettings = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (rawSettings) {
         const parsedSettings = JSON.parse(rawSettings) as Partial<WorkspaceSettings>;
@@ -151,13 +173,23 @@ export default function WorkspacePage() {
         JSON.stringify(presetHypotheses),
       );
       window.localStorage.setItem(
+        PROBE_THREADS_STORAGE_KEY,
+        JSON.stringify(probeThreads),
+      );
+      window.localStorage.setItem(
         SETTINGS_STORAGE_KEY,
         JSON.stringify(settings),
       );
     } catch {
       // ignore localStorage write errors
     }
-  }, [customSessions, presetHypotheses, settings, storageHydrated]);
+  }, [
+    customSessions,
+    presetHypotheses,
+    probeThreads,
+    settings,
+    storageHydrated,
+  ]);
 
   const [isDesktop, setIsDesktop] = useState(true);
   useEffect(() => {
@@ -370,9 +402,11 @@ export default function WorkspacePage() {
   const handleResetSavedTraces = useCallback(() => {
     setCustomSessions([]);
     setPresetHypotheses({});
+    setProbeThreads({});
     try {
       window.localStorage.removeItem(CUSTOM_SESSIONS_STORAGE_KEY);
       window.localStorage.removeItem(PRESET_HYPOTHESES_STORAGE_KEY);
+      window.localStorage.removeItem(PROBE_THREADS_STORAGE_KEY);
     } catch {
       // ignore
     }
@@ -415,6 +449,71 @@ export default function WorkspacePage() {
     [customSessions],
   );
 
+  const handleEvaluateSessionNode = useCallback(
+    async (
+      sessionId: string,
+      traceId: string,
+      node: TraceNode,
+      userAnswer: string,
+    ) => {
+      const probeKey = `${traceId}:${node.id}`;
+      const existing = probeThreads[probeKey] ?? [];
+      const history: EvaluateHistoryTurn[] = [];
+      for (const turn of existing) {
+        history.push({ role: "user", content: turn.userAnswer });
+        history.push({
+          role: "assistant",
+          content:
+            turn.evaluation.follow_up_question ?? turn.evaluation.feedback,
+        });
+      }
+
+      const sessionCode =
+        sessionId === activeSessionId
+          ? code
+          : (customSessions.find((s) => s.id === sessionId)?.code ?? code);
+
+      setEvaluatingKey(probeKey);
+      setEvaluateError(null);
+      try {
+        const evaluation = await evaluateSocraticAnswer({
+          code: sessionCode,
+          line: node.line,
+          node_title: node.label,
+          question: node.summary,
+          user_answer: userAnswer,
+          trace_context: node.summary,
+          history,
+        });
+        const newTurn: ProbeThreadTurn = {
+          id: `turn_${Date.now()}`,
+          userAnswer,
+          evaluation,
+          createdAt: Date.now(),
+        };
+        setProbeThreads((prev) => ({
+          ...prev,
+          [probeKey]: [...(prev[probeKey] ?? []), newTurn],
+        }));
+        handleSaveHypothesisForSession(sessionId, probeKey, userAnswer);
+      } catch (err) {
+        setEvaluateError(
+          err instanceof Error
+            ? err.message
+            : "Failed to evaluate your hypothesis.",
+        );
+      } finally {
+        setEvaluatingKey(null);
+      }
+    },
+    [
+      probeThreads,
+      activeSessionId,
+      code,
+      customSessions,
+      handleSaveHypothesisForSession,
+    ],
+  );
   const handleJumpToSessionLine = useCallback(
     (sessionId: string, line: number) => {
       if (sessionId !== activeSessionId) {
@@ -654,8 +753,10 @@ export default function WorkspacePage() {
               activeTitle={activeTitle}
               liveTrace={displayedTrace}
               customSessions={customSessions}
-              activeHypotheses={activeHypotheses}
-              onSaveHypothesis={handleSaveHypothesisForSession}
+              probeThreads={probeThreads}
+              evaluatingKey={evaluatingKey}
+              evaluateError={evaluateError}
+              onEvaluateSessionNode={handleEvaluateSessionNode}
               onJumpToSessionLine={handleJumpToSessionLine}
             />
           ) : activeTab === "library" ? (
@@ -697,9 +798,16 @@ export default function WorkspacePage() {
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger="desktop"
-                  submittedHypotheses={activeHypotheses}
-                  onSubmitHypothesis={(k, t) =>
-                    handleSaveHypothesisForSession(activeSessionId, k, t)
+                  probeThreads={probeThreads}
+                  evaluatingKey={evaluatingKey}
+                  evaluateError={evaluateError}
+                  onEvaluateNode={(node, answer) =>
+                    handleEvaluateSessionNode(
+                      activeSessionId,
+                      displayedTrace.trace_id,
+                      node,
+                      answer,
+                    )
                   }
                   onSelectNode={handleSelectNode}
                   onJumpToLine={(line) => {
@@ -757,9 +865,16 @@ export default function WorkspacePage() {
                   errorMessage={apiError}
                   selectedNodeId={selectedNodeId}
                   fitTrigger={mobileTab}
-                  submittedHypotheses={activeHypotheses}
-                  onSubmitHypothesis={(k, t) =>
-                    handleSaveHypothesisForSession(activeSessionId, k, t)
+                  probeThreads={probeThreads}
+                  evaluatingKey={evaluatingKey}
+                  evaluateError={evaluateError}
+                  onEvaluateNode={(node, answer) =>
+                    handleEvaluateSessionNode(
+                      activeSessionId,
+                      displayedTrace.trace_id,
+                      node,
+                      answer,
+                    )
                   }
                   onSelectNode={handleSelectNode}
                   onJumpToLine={(line) => {

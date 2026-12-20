@@ -2,8 +2,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from detector import analyze_trace
+from evaluator import evaluate_socratic_answer
 from sandbox import run_sandboxed_trace
-from schemas import TraceRequest, TraceResponse
+from schemas import EvaluateRequest, EvaluateResponse, TraceRequest, TraceResponse
 
 app = FastAPI(
     title="SocraticTrace API",
@@ -42,3 +43,8 @@ def trace_code(payload: TraceRequest) -> TraceResponse:
         language=payload.language,
         sandbox=sandbox_result,
     )
+
+
+@app.post("/api/evaluate", response_model=EvaluateResponse)
+def evaluate_answer(payload: EvaluateRequest) -> EvaluateResponse:
+    return evaluate_socratic_answer(payload)

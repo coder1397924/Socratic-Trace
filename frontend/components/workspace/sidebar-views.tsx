@@ -7,17 +7,17 @@ import {
   CheckCircle2,
   GitFork,
   HelpCircle,
-  Lock,
   MessageCircleQuestion,
   Search,
-  Send,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SAMPLE_TRACE_PRESETS } from "@/lib/sample-traces";
+import { ProbeThread } from "@/components/workspace/probe-thread";
 import type {
   CustomTraceSession,
+  ProbeThreadTurn,
   TraceNode,
   TraceResponse,
 } from "@/lib/trace-types";
@@ -205,12 +205,15 @@ interface SocraticProbesViewProps {
   activeTitle: string;
   liveTrace: TraceResponse;
   customSessions: CustomTraceSession[];
-  activeHypotheses: Record<string, string>;
-  onSaveHypothesis: (
+  probeThreads: Record<string, ProbeThreadTurn[]>;
+  evaluatingKey: string | null;
+  evaluateError: string | null;
+  onEvaluateSessionNode: (
     sessionId: string,
-    probeKey: string,
-    thought: string,
-  ) => void;
+    traceId: string,
+    node: TraceNode,
+    answer: string,
+  ) => Promise<void>;
   onJumpToSessionLine: (sessionId: string, line: number) => void;
 }
 
@@ -219,11 +222,12 @@ export function SocraticProbesView({
   activeTitle,
   liveTrace,
   customSessions,
-  activeHypotheses,
-  onSaveHypothesis,
+  probeThreads,
+  evaluatingKey,
+  evaluateError,
+  onEvaluateSessionNode,
   onJumpToSessionLine,
 }: SocraticProbesViewProps) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   const items = useMemo(
     () =>
@@ -277,13 +281,7 @@ export function SocraticProbesView({
           <div className="flex flex-col gap-3">
             {items.map((item, idx) => {
               const probeKey = `${item.traceId}:${item.node.id}`;
-              const sessionHypotheses = item.isCurrent
-                ? activeHypotheses
-                : (customSessions.find((s) => s.id === item.sessionId)
-                    ?.hypotheses ?? {});
-              const savedAnswer = sessionHypotheses[probeKey];
-              const draftVal =
-                drafts[`${item.sessionId}:${probeKey}`] ?? savedAnswer ?? "";
+              const thread = probeThreads[probeKey] ?? [];
 
               return (
                 <div
@@ -318,52 +316,24 @@ export function SocraticProbesView({
                     {item.node.summary}
                   </p>
 
-                  {savedAnswer && (
-                    <div className="mt-2.5 flex items-center gap-2 rounded-md border border-[#FF6A3D]/30 bg-[#09090B] px-3 py-2 text-xs text-[#FAFAFA]">
-                      <Lock className="h-3.5 w-3.5 shrink-0 text-[#FF6A3D]" />
-                      <span>
-                        <span className="text-[var(--muted)]">
-                          Saved hypothesis:{" "}
-                        </span>
-                        {savedAnswer}
-                      </span>
-                    </div>
-                  )}
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const trimmed = draftVal.trim();
-                      if (!trimmed) return;
-                      onSaveHypothesis(item.sessionId, probeKey, trimmed);
-                    }}
-                    className="mt-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={draftVal}
-                      onChange={(e) =>
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [`${item.sessionId}:${probeKey}`]: e.target.value,
-                        }))
-                      }
-                      placeholder={
-                        savedAnswer
-                          ? "Update your hypothesis..."
-                          : "Type your hypothesis..."
-                      }
-                      className="st-input min-h-[36px] flex-1 rounded-md px-3 text-xs"
-                    />
-                    <button
-                      type="submit"
-                      disabled={draftVal.trim().length === 0}
-                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#FF6A3D] px-3 text-xs font-semibold text-[#09090B] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Send className="h-3 w-3" />
-                      {savedAnswer ? "Update Answer" : "Save Thought"}
-                    </button>
-                  </form>
+                  <ProbeThread
+                    thread={thread}
+                    isEvaluating={evaluatingKey === probeKey}
+                    errorMessage={evaluatingKey === null ? evaluateError : null}
+                    line={item.node.line}
+                    submitLabel="Submit Thought"
+                    onSubmitAnswer={(answer) =>
+                      onEvaluateSessionNode(
+                        item.sessionId,
+                        item.traceId,
+                        item.node,
+                        answer,
+                      )
+                    }
+                    onGoToEditor={(line) =>
+                      onJumpToSessionLine(item.sessionId, line)
+                    }
+                  />
                 </div>
               );
             })}
