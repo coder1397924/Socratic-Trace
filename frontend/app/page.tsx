@@ -1057,8 +1057,18 @@ export default function WorkspacePage() {
 
   const editorBannerLine = effectiveEditorState === "error" ? 5 : null;
 
+  const isMobileGraphScroll =
+    !isDesktop && activeTab === "workspace" && mobileTab === "graph";
+
   return (
-    <div className="flex min-h-screen lg:h-screen w-full max-w-full flex-col overflow-x-hidden overflow-y-auto lg:overflow-hidden bg-[#09090B] text-[#FAFAFA]">
+    <div
+      className={cn(
+        "flex w-full max-w-full flex-col overflow-x-hidden bg-[#09090B] text-[#FAFAFA]",
+        isMobileGraphScroll
+          ? "min-h-[100dvh] overflow-y-auto lg:h-screen lg:overflow-hidden"
+          : "h-[100dvh] lg:h-screen overflow-hidden",
+      )}
+    >
       {/* Compact Workspace Top Utility Strip */}
       <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-1 sm:px-4 sm:py-0 text-xs">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
@@ -1147,7 +1157,12 @@ export default function WorkspacePage() {
       )}
 
       {/* 3-Pane Split Workspace / Sidebar Views */}
-      <div className="flex flex-1 flex-col md:flex-row lg:min-h-0 w-full lg:overflow-hidden">
+      <div
+        className={cn(
+          "flex flex-1 flex-col md:flex-row w-full",
+          isMobileGraphScroll ? "lg:min-h-0 lg:overflow-hidden" : "min-h-0 overflow-hidden",
+        )}
+      >
         <SessionSidebar
           presets={visiblePresets}
           customSessions={customSessions}
@@ -1171,7 +1186,12 @@ export default function WorkspacePage() {
           onRefreshHealth={refreshHealth}
         />
 
-        <main className="flex-1 min-w-0 lg:min-h-0">
+        <main
+          className={cn(
+            "flex-1 min-w-0 flex flex-col",
+            isMobileGraphScroll ? "lg:min-h-0" : "min-h-0",
+          )}
+        >
           {activeTab === "misconceptions" ? (
             <MisconceptionsView
               activeSessionId={activeSessionId}
@@ -1261,11 +1281,16 @@ export default function WorkspacePage() {
               </ResizablePanel>
             </ResizablePanelGroup>
           ) : (
-            <div className="flex w-full flex-col">
+            <div
+              className={cn(
+                "flex w-full flex-col",
+                mobileTab === "code" && "flex-1 min-h-0 h-full",
+              )}
+            >
               <div
                 id="mobile-code-section"
                 className={cn(
-                  "h-[52vh] min-h-[340px] w-full border-b border-[var(--line2)]",
+                  "flex flex-1 min-h-0 h-full w-full flex-col",
                   mobileTab === "graph" && "hidden",
                 )}
               >

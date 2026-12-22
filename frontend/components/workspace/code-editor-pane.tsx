@@ -249,12 +249,12 @@ export function CodeEditorPane({
   return (
     <section
       aria-label="Python code editor"
-      className="flex h-full w-full flex-col bg-[#09090B]"
+      className="flex flex-1 min-h-0 h-full w-full flex-col bg-[#09090B]"
       onKeyDown={handleEditorKeyEvent}
       onKeyUp={handleEditorKeyEvent}
     >
       {/* Header (wraps cleanly on narrow screens) */}
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[#111114] px-3 py-2 sm:px-4 sm:py-0">
+      <header className="flex min-h-11 sm:min-h-12 shrink-0 flex-wrap items-center justify-between gap-1.5 sm:gap-2 border-b border-[var(--line)] bg-[#111114] px-2.5 py-1.5 sm:px-4 sm:py-0">
         <div className="flex items-center gap-2 min-w-0">
           <Code2 className="h-4 w-4 shrink-0 text-[#FF6A3D]" />
           <h2 className="truncate font-[family-name:var(--font-display)] text-sm font-semibold tracking-tight text-[#FAFAFA]">
@@ -265,12 +265,12 @@ export function CodeEditorPane({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onRunAnalysis}
             disabled={code.trim().length === 0 || editorState === "loading"}
-            className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-3 sm:px-2.5 text-xs font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+            className="inline-flex py-1.5 px-2.5 sm:py-0 sm:h-8 items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 text-xs font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
           >
             <Play className="h-3.5 w-3.5" />
             Analyze
@@ -280,7 +280,7 @@ export function CodeEditorPane({
               type="button"
               onClick={onOpenPseudocode}
               disabled={code.trim().length === 0}
-              className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+              className="inline-flex py-1.5 px-2.5 sm:py-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
             >
               <FileText className="h-3.5 w-3.5 text-[#FF6A3D]" />
               Pseudocode
@@ -293,7 +293,7 @@ export function CodeEditorPane({
               aria-expanded={dropdownOpen}
               onClick={() => setDropdownOpen((o) => !o)}
               className={cn(
-                "inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
+                "inline-flex py-1.5 px-2.5 sm:py-0 sm:h-8 items-center gap-1.5 rounded-md border bg-[#09090B] text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
                 dropdownOpen
                   ? "border-[#FF6A3D]"
                   : "border-[var(--line2)]",
@@ -424,7 +424,7 @@ export function CodeEditorPane({
             type="button"
             onClick={onClearCode}
             disabled={code.trim().length === 0}
-            className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[#FAFAFA]/[0.06] hover:text-[#FAFAFA] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+            className="inline-flex py-1.5 px-2.5 sm:py-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[#FAFAFA]/[0.06] hover:text-[#FAFAFA] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
           >
             <Eraser className="h-3.5 w-3.5" />
             Clear
@@ -533,7 +533,7 @@ export function CodeEditorPane({
       ) : null}
 
       {/* Editor Body */}
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 w-full">
         {editorState === "loading" ? (
           <div className="flex h-full w-full items-center justify-center bg-[#09090B] p-6">
             <div className="flex items-center gap-3 rounded-xl border border-[var(--line2)] bg-[#111114] px-4 py-3 text-xs text-[var(--muted)]">
