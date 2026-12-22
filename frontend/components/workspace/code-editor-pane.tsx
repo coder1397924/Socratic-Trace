@@ -12,9 +12,11 @@ import {
   ChevronRight,
   Code2,
   Eraser,
+  FileText,
   Loader2,
   Play,
-  Sparkles,
+  RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -30,6 +32,9 @@ interface CodeEditorPaneProps {
   presets: SampleTracePreset[];
   activePresetId?: string;
   onSelectPreset: (id: string) => void;
+  onDeletePreset?: (id: string) => void;
+  onRestorePresets?: () => void;
+  hasDeletedPresets?: boolean;
   editorState: ViewState;
   errorMessage?: string | null;
   errorLine?: number | null;
@@ -38,6 +43,7 @@ interface CodeEditorPaneProps {
   onLoadSample: () => void;
   onClearCode: () => void;
   onRunAnalysis: () => void;
+  onOpenPseudocode?: () => void;
 }
 
 export function CodeEditorPane({
@@ -50,6 +56,9 @@ export function CodeEditorPane({
   presets,
   activePresetId,
   onSelectPreset,
+  onDeletePreset,
+  onRestorePresets,
+  hasDeletedPresets = false,
   editorState,
   errorMessage,
   errorLine,
@@ -58,6 +67,7 @@ export function CodeEditorPane({
   onLoadSample,
   onClearCode,
   onRunAnalysis,
+  onOpenPseudocode,
 }: CodeEditorPaneProps) {
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
@@ -179,27 +189,31 @@ export function CodeEditorPane({
           isWholeLine: true,
           className:
             n.severity === "error"
-              ? "bg-[#EF4444]/10"
+              ? "st-error-line"
               : n.severity === "warning"
-                ? "bg-[#F59E0B]/10"
-                : "bg-[#22C55E]/10",
+                ? "st-warning-line"
+                : "st-success-line",
           linesDecorationsClassName:
             n.severity === "error"
-              ? "border-l-2 border-[#EF4444]"
+              ? "st-error-line-gutter"
               : n.severity === "warning"
-                ? "border-l-2 border-[#F59E0B]"
-                : "border-l-2 border-[#22C55E]",
+                ? "st-warning-line-gutter"
+                : "st-success-line-gutter",
           hoverMessage: { value: `**${n.label}**\n\n${n.summary}` },
         },
       }));
 
     if (selectedLine && selectedLine > 0) {
+      const selectedNode = traceNodes.find((n) => n.line === selectedLine);
+      const isSelectedError = selectedNode?.severity === "error";
       decorations.push({
         range: new monaco.Range(selectedLine, 1, selectedLine, 1),
         options: {
           isWholeLine: true,
-          className: "bg-[#FF6A3D]/14",
-          linesDecorationsClassName: "border-l-2 border-[#FF6A3D]",
+          className: isSelectedError ? "st-error-line" : "st-selected-line",
+          linesDecorationsClassName: isSelectedError
+            ? "st-error-line-gutter"
+            : "st-selected-line-gutter",
         },
       });
       editor.revealLineInCenter(selectedLine);
@@ -261,6 +275,17 @@ export function CodeEditorPane({
             <Play className="h-3.5 w-3.5" />
             Analyze
           </button>
+          {onOpenPseudocode && (
+            <button
+              type="button"
+              onClick={onOpenPseudocode}
+              disabled={code.trim().length === 0}
+              className="inline-flex min-h-[36px] sm:min-h-0 sm:h-8 items-center gap-1.5 rounded-md border border-[var(--line2)] bg-[#09090B] px-3 sm:px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#FF6A3D]/60 hover:bg-[#FAFAFA]/[0.06] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+            >
+              <FileText className="h-3.5 w-3.5 text-[#FF6A3D]" />
+              Pseudocode
+            </button>
+          )}
           <div ref={dropdownRef} className="relative">
             <button
               type="button"
@@ -274,7 +299,6 @@ export function CodeEditorPane({
                   : "border-[var(--line2)]",
               )}
             >
-              <Sparkles className="h-3.5 w-3.5 text-[#FF6A3D]" />
               Load Sample
               <ChevronDown
                 className={cn(
@@ -303,49 +327,94 @@ export function CodeEditorPane({
                   transition={{ duration: reducedMotion ? 0 : 0.15, ease: "easeOut" }}
                   className="absolute right-0 top-full z-40 mt-1.5 w-76 origin-top-right rounded-lg border border-[var(--line2)] bg-[#111114] p-1.5 shadow-xl"
                 >
-                  <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-[var(--subtle)]">
-                    Select Trace Preset
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--subtle)]">
+                      Select Trace Preset
+                    </span>
+                    {hasDeletedPresets && onRestorePresets && (
+                      <button
+                        type="button"
+                        onClick={() => onRestorePresets()}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/15"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Restore
+                      </button>
+                    )}
                   </div>
                   <div className="mt-0.5 flex flex-col gap-0.5">
-                    {presets.map((preset) => {
-                      const isActive = preset.id === activePresetId;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setDropdownOpen(false);
-                            onSelectPreset(preset.id);
-                          }}
-                          className={cn(
-                            "group flex w-full items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
-                            isActive
-                              ? "border-[#FF6A3D]/40 bg-[#FF6A3D]/12 text-[#FAFAFA]"
-                              : "border-transparent text-[#FAFAFA] hover:border-[#FF6A3D]/30 hover:bg-[#FAFAFA]/[0.05]",
-                          )}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={cn(
-                                "truncate text-xs font-medium",
-                                isActive
-                                  ? "text-[#FF6A3D]"
-                                  : "text-[#FAFAFA] group-hover:text-[#FF6A3D]",
-                              )}
+                    {presets.length === 0 ? (
+                      <div className="px-2.5 py-3 text-center text-[11px] text-[var(--muted)]">
+                        All sample codes deleted.
+                        {onRestorePresets && (
+                          <button
+                            type="button"
+                            onClick={() => onRestorePresets()}
+                            className="ml-1.5 font-medium text-[#FF6A3D] hover:underline"
+                          >
+                            Restore defaults
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      presets.map((preset) => {
+                        const isActive = preset.id === activePresetId;
+                        return (
+                          <div
+                            key={preset.id}
+                            className={cn(
+                              "group flex w-full items-center gap-1 rounded-md border pr-1 transition-colors",
+                              isActive
+                                ? "border-[#FF6A3D]/40 bg-[#FF6A3D]/12 text-[#FAFAFA]"
+                                : "border-transparent text-[#FAFAFA] hover:border-[#FF6A3D]/30 hover:bg-[#FAFAFA]/[0.05]",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setDropdownOpen(false);
+                                onSelectPreset(preset.id);
+                              }}
+                              className="flex min-w-0 flex-1 items-start justify-between gap-2 px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
                             >
-                              {preset.title}
-                            </p>
-                            <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
-                              {preset.subtitle}
-                            </p>
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className={cn(
+                                    "truncate text-xs font-medium",
+                                    isActive
+                                      ? "text-[#FF6A3D]"
+                                      : "text-[#FAFAFA] group-hover:text-[#FF6A3D]",
+                                  )}
+                                >
+                                  {preset.title}
+                                </p>
+                                <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                                  {preset.subtitle}
+                                </p>
+                              </div>
+                              {isActive && (
+                                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6A3D]" />
+                              )}
+                            </button>
+                            {onDeletePreset && (
+                              <button
+                                type="button"
+                                aria-label={`Delete ${preset.title}`}
+                                title={`Delete ${preset.title}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeletePreset(preset.id);
+                                }}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--subtle)] transition-colors hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
-                          {isActive && (
-                            <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6A3D]" />
-                          )}
-                        </button>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -524,7 +593,6 @@ export function CodeEditorPane({
                     onClick={onLoadSample}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#FF6A3D]/15 px-3 text-xs font-medium text-[#FF6A3D] transition-colors hover:bg-[#FF6A3D]/25 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
                     Load Sample
                   </button>
                 </div>

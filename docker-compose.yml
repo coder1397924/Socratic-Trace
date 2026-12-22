@@ -1,0 +1,21 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: socratic-trace-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-socratic}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-socratic}
+      MONGO_INITDB_DATABASE: ${MONGODB_DB_NAME:-socratic_trace}
+    ports:
+      - "${MONGODB_PORT:-27017}:27017"
+    volumes:
+      - socratic_trace_mongodata:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  socratic_trace_mongodata:

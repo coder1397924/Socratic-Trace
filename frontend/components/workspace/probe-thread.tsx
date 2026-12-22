@@ -18,7 +18,7 @@ interface ProbeThreadProps {
   errorMessage?: string | null;
   line: number;
   submitLabel?: string;
-  onSubmitAnswer: (answer: string) => Promise<void>;
+  onSubmitAnswer: (answer: string) => Promise<boolean | void>;
   onGoToEditor: (line: number) => void;
 }
 

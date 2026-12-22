@@ -49,7 +49,7 @@ interface MisconceptionGraphPaneProps {
   probeThreads?: Record<string, ProbeThreadTurn[]>;
   evaluatingKey?: string | null;
   evaluateError?: string | null;
-  onEvaluateNode?: (node: TraceNode, answer: string) => Promise<void>;
+  onEvaluateNode?: (node: TraceNode, answer: string) => Promise<boolean | void>;
   onClearThread?: (probeKey: string) => void;
   onSelectNode: (node: TraceNode | null) => void;
   onJumpToLine: (line: number) => void;

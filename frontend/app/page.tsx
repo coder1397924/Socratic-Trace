@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Menu } from "lucide-react";
 import {
   ResizableHandle,
@@ -11,6 +11,7 @@ import { SessionSidebar } from "@/components/layout/session-sidebar";
 import { CodeEditorPane } from "@/components/workspace/code-editor-pane";
 import { MisconceptionGraphPane } from "@/components/workspace/misconception-graph-pane";
 import { DryRunGateModal } from "@/components/workspace/dry-run-gate-modal";
+import { PseudocodeModal } from "@/components/workspace/pseudocode-modal";
 import { SettingsModal } from "@/components/workspace/settings-modal";
 import {
   MisconceptionsView,
@@ -21,13 +22,30 @@ import {
 import { SAMPLE_TRACE_PRESETS } from "@/lib/sample-traces";
 import {
   checkBackendHealth,
+  checkDbHealth,
+  clearRemoteSessionThreads,
+  createRemoteSession,
+  deleteAllRemoteSessions,
+  deleteRemoteSession,
   evaluateSocraticAnswer,
+  fetchRemoteSessions,
+  fetchRemoteSettings,
+  fetchPseudocode,
   fetchTraceAnalysis,
+  importLocalSessionsToRemote,
+  isUuid,
+  updateRemoteSession,
+  updateRemoteSettings,
 } from "@/lib/trace-api";
 import type {
+  ApiImportProbeTurnItem,
+  ApiImportSessionItem,
+  ApiSessionDetail,
+  ApiSettingsPayload,
   CustomTraceSession,
   EvaluateHistoryTurn,
   ProbeThreadTurn,
+  PseudocodeResponse,
   SidebarTab,
   TraceNode,
   TraceResponse,
@@ -41,6 +59,112 @@ const CUSTOM_SESSIONS_STORAGE_KEY = "socratic-trace:custom-sessions:v1";
 const PRESET_HYPOTHESES_STORAGE_KEY = "socratic-trace:preset-hypotheses:v1";
 const PROBE_THREADS_STORAGE_KEY = "socratic-trace:probe-threads:v1";
 const SETTINGS_STORAGE_KEY = "socratic-trace:settings:v1";
+const DB_MIGRATED_STORAGE_KEY = "socratic-trace:migrated:v1";
+const DELETED_PRESETS_STORAGE_KEY = "socratic-trace:deleted-presets:v1";
+
+function apiSettingsToLocal(s: ApiSettingsPayload): WorkspaceSettings {
+  return {
+    strictRedundancy: s.strict_redundancy,
+    editorFontSize: s.editor_font_size,
+    autoOpenProbeDrawer: s.auto_open_probe_drawer,
+  };
+}
+
+function localSettingsToApi(s: WorkspaceSettings): ApiSettingsPayload {
+  return {
+    strict_redundancy: s.strictRedundancy,
+    editor_font_size: s.editorFontSize,
+    auto_open_probe_drawer: s.autoOpenProbeDrawer,
+  };
+}
+
+function hydrateFromRemoteSessions(details: ApiSessionDetail[]): {
+  sessions: CustomTraceSession[];
+  threads: Record<string, ProbeThreadTurn[]>;
+} {
+  const sessions: CustomTraceSession[] = [];
+  const threads: Record<string, ProbeThreadTurn[]> = {};
+  for (const s of details) {
+    sessions.push({
+      id: s.id,
+      title: s.title,
+      code: s.code,
+      codeHash: s.code_hash,
+      trace: s.trace,
+      hypotheses: s.hypotheses ?? {},
+      shareSlug: s.share_slug,
+      isShared: s.is_shared,
+      createdAt: Date.parse(s.created_at) || Date.now(),
+      updatedAt: Date.parse(s.updated_at) || Date.now(),
+    });
+    for (const t of s.probe_turns ?? []) {
+      const key = `${s.id}:${t.code_hash}:${t.node_id}`;
+      const turn: ProbeThreadTurn = {
+        id: t.id,
+        userAnswer: t.user_answer,
+        evaluation: {
+          verdict: t.verdict,
+          feedback: t.feedback,
+          action: t.action,
+          follow_up_question: t.follow_up_question,
+          fix_hint: t.fix_hint,
+          turn_id: t.id,
+          created_at: t.created_at,
+        },
+        createdAt: Date.parse(t.created_at) || Date.now(),
+      };
+      threads[key] = [...(threads[key] ?? []), turn];
+    }
+  }
+  return { sessions, threads };
+}
+
+function buildImportPayload(
+  localSessions: CustomTraceSession[],
+  localThreads: Record<string, ProbeThreadTurn[]>,
+  localSettings: WorkspaceSettings | null,
+): { sessions: ApiImportSessionItem[]; settings?: ApiSettingsPayload } {
+  const sessions: ApiImportSessionItem[] = localSessions.map((s) => {
+    const probeTurns: ApiImportProbeTurnItem[] = [];
+    for (const [key, turns] of Object.entries(localThreads)) {
+      const parts = key.split(":");
+      if (parts.length < 3 || parts[0] !== s.id) continue;
+      const codeHash = parts[1];
+      const nodeId = parts.slice(2).join(":");
+      const node = s.trace?.nodes.find((n) => n.id === nodeId);
+      for (const turn of turns) {
+        probeTurns.push({
+          node_id: nodeId,
+          code_hash: codeHash,
+          node_title: node?.label ?? "Probe",
+          line: node?.line ?? 1,
+          question: node?.summary ?? "",
+          user_answer: turn.userAnswer,
+          verdict: turn.evaluation.verdict,
+          feedback: turn.evaluation.feedback,
+          action: turn.evaluation.action,
+          follow_up_question: turn.evaluation.follow_up_question,
+          fix_hint: turn.evaluation.fix_hint,
+          created_at_ms: turn.createdAt,
+        });
+      }
+    }
+    return {
+      client_id: s.id,
+      title: s.title,
+      code: s.code,
+      code_hash: s.codeHash ?? hashCodeStr(s.code),
+      trace: s.trace,
+      hypotheses: s.hypotheses ?? {},
+      created_at_ms: s.createdAt,
+      probe_turns: probeTurns,
+    };
+  });
+  return {
+    sessions,
+    settings: localSettings ? localSettingsToApi(localSettings) : undefined,
+  };
+}
 
 const DEFAULT_SETTINGS: WorkspaceSettings = {
   strictRedundancy: true,
@@ -82,6 +206,9 @@ export default function WorkspacePage() {
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
   const [storageHydrated, setStorageHydrated] = useState(false);
+  const [deletedPresetIds, setDeletedPresetIds] = useState<string[]>([]);
+  const [dbConnected, setDbConnected] = useState(false);
+  const codeSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("workspace");
   const [activeSessionId, setActiveSessionId] = useState(
@@ -110,6 +237,11 @@ export default function WorkspacePage() {
   const [mobileTab, setMobileTab] = useState<"code" | "graph">("code");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dryRunOpen, setDryRunOpen] = useState(false);
+  const [pseudocodeOpen, setPseudocodeOpen] = useState(false);
+  const [pseudocodeLoading, setPseudocodeLoading] = useState(false);
+  const [pseudocodeError, setPseudocodeError] = useState<string | null>(null);
+  const [pseudocodeData, setPseudocodeData] =
+    useState<PseudocodeResponse | null>(null);
 
   const [viewState, setViewState] = useState<ViewState>("ready");
   const [backendStatus, setBackendStatus] = useState<
@@ -130,6 +262,11 @@ export default function WorkspacePage() {
   }, [refreshHealth]);
 
   useEffect(() => {
+    let localSessions: CustomTraceSession[] = [];
+    let localThreads: Record<string, ProbeThreadTurn[]> = {};
+    let localSettings: WorkspaceSettings | null = null;
+    let alreadyMigrated = false;
+
     try {
       let loadedCustomIds = new Set<string>();
       const rawSessions = window.localStorage.getItem(
@@ -138,6 +275,7 @@ export default function WorkspacePage() {
       if (rawSessions) {
         const parsed = JSON.parse(rawSessions) as CustomTraceSession[];
         if (Array.isArray(parsed)) {
+          localSessions = parsed;
           setCustomSessions(parsed);
           loadedCustomIds = new Set(parsed.map((s) => s.id));
         }
@@ -157,19 +295,81 @@ export default function WorkspacePage() {
               filtered[k] = v;
             }
           }
+          localThreads = filtered;
           setProbeThreads(filtered);
         }
       }
       const rawSettings = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (rawSettings) {
         const parsedSettings = JSON.parse(rawSettings) as Partial<WorkspaceSettings>;
-        setSettings({ ...DEFAULT_SETTINGS, ...parsedSettings });
+        localSettings = { ...DEFAULT_SETTINGS, ...parsedSettings };
+        setSettings(localSettings);
+      }
+      alreadyMigrated =
+        window.localStorage.getItem(DB_MIGRATED_STORAGE_KEY) === "1";
+      const rawDeletedPresets = window.localStorage.getItem(
+        DELETED_PRESETS_STORAGE_KEY,
+      );
+      if (rawDeletedPresets) {
+        const parsedDeleted = JSON.parse(rawDeletedPresets) as string[];
+        if (Array.isArray(parsedDeleted)) {
+          setDeletedPresetIds(parsedDeleted);
+        }
       }
     } catch {
       // ignore localStorage read errors
     } finally {
       setStorageHydrated(true);
     }
+
+    let cancelled = false;
+    void (async () => {
+      const dbHealth = await checkDbHealth();
+      if (cancelled || dbHealth.status !== "ok") return;
+      try {
+        setDbConnected(true);
+        if (!alreadyMigrated && (localSessions.length > 0 || localSettings !== null)) {
+          const imported = await importLocalSessionsToRemote(
+            buildImportPayload(localSessions, localThreads, localSettings),
+          );
+          if (cancelled) return;
+          const hydrated = hydrateFromRemoteSessions(imported.sessions);
+          setCustomSessions(hydrated.sessions);
+          setProbeThreads(hydrated.threads);
+          setSettings(apiSettingsToLocal(imported.settings));
+          try {
+            window.localStorage.setItem(DB_MIGRATED_STORAGE_KEY, "1");
+          } catch {
+            // ignore
+          }
+        } else {
+          const [remoteSessions, remoteSettings] = await Promise.all([
+            fetchRemoteSessions(),
+            fetchRemoteSettings(),
+          ]);
+          if (cancelled) return;
+          const hydrated = hydrateFromRemoteSessions(remoteSessions);
+          setCustomSessions(hydrated.sessions);
+          setProbeThreads(hydrated.threads);
+          setSettings(apiSettingsToLocal(remoteSettings));
+          try {
+            window.localStorage.setItem(DB_MIGRATED_STORAGE_KEY, "1");
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // Stay on localStorage cache if remote DB sync fails
+        if (!cancelled) setDbConnected(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (codeSaveTimerRef.current) {
+        clearTimeout(codeSaveTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -191,6 +391,10 @@ export default function WorkspacePage() {
         SETTINGS_STORAGE_KEY,
         JSON.stringify(settings),
       );
+      window.localStorage.setItem(
+        DELETED_PRESETS_STORAGE_KEY,
+        JSON.stringify(deletedPresetIds),
+      );
     } catch {
       // ignore localStorage write errors
     }
@@ -199,6 +403,7 @@ export default function WorkspacePage() {
     presetHypotheses,
     probeThreads,
     settings,
+    deletedPresetIds,
     storageHydrated,
   ]);
 
@@ -252,13 +457,17 @@ export default function WorkspacePage() {
       setEditorErrorDismissed(false);
 
       try {
-        const result = await fetchTraceAnalysis(targetCode);
+        const targetCodeHash = hashCodeStr(targetCode);
+        const result = await fetchTraceAnalysis(targetCode, {
+          sessionId: isUuid(targetSessionId) ? targetSessionId : undefined,
+          codeHash: targetCodeHash,
+        });
         setBackendStatus("connected");
         setLiveTrace(result);
         // Clear stale threads for this session when re-analyzing modified code
         setProbeThreads((prev) => {
           const next: Record<string, ProbeThreadTurn[]> = {};
-          const activePrefix = `${targetSessionId}:${hashCodeStr(targetCode)}:`;
+          const activePrefix = `${targetSessionId}:${targetCodeHash}:`;
           for (const [k, v] of Object.entries(prev)) {
             if (!k.startsWith(`${targetSessionId}:`) || k.startsWith(activePrefix)) {
               next[k] = v;
@@ -269,7 +478,7 @@ export default function WorkspacePage() {
         setCustomSessions((prev) =>
           prev.map((s) =>
             s.id === targetSessionId
-              ? { ...s, code: targetCode, trace: result }
+              ? { ...s, code: targetCode, codeHash: targetCodeHash, trace: result }
               : s,
           ),
         );
@@ -353,27 +562,52 @@ export default function WorkspacePage() {
       return m ? Math.max(max, Number(m[1])) : max;
     }, 0);
     const nextNum = maxNum + 1;
-    const id = `custom_${Date.now()}_${nextNum}`;
+    const title = `New Trace ${nextNum}`;
+    const tempId = `custom_${Date.now()}_${nextNum}`;
     const newSession: CustomTraceSession = {
-      id,
-      title: `New Trace ${nextNum}`,
+      id: tempId,
+      title,
       code: "",
+      codeHash: hashCodeStr(""),
       trace: null,
       hypotheses: {},
       createdAt: Date.now(),
     };
     setCustomSessions((prev) => [...prev, newSession]);
     setActiveTab("workspace");
-    setActiveSessionId(id);
+    setActiveSessionId(tempId);
     setCode("");
-    setLiveTrace(emptyTrace(id));
+    setLiveTrace(emptyTrace(tempId));
     setSelectedNodeId(null);
     setSelectedLine(null);
     setApiError(null);
     setEditorErrorDismissed(false);
     setViewState("ready");
     if (!isDesktop) setMobileTab("code");
-  }, [customSessions, isDesktop]);
+
+    if (dbConnected) {
+      void createRemoteSession({ title, code: "", code_hash: hashCodeStr("") })
+        .then((created) => {
+          setCustomSessions((prev) =>
+            prev.map((s) =>
+              s.id === tempId
+                ? {
+                    ...s,
+                    id: created.id,
+                    codeHash: created.code_hash,
+                    createdAt: Date.parse(created.created_at) || s.createdAt,
+                    updatedAt: Date.parse(created.updated_at) || Date.now(),
+                  }
+                : s,
+            ),
+          );
+          setActiveSessionId((curr) => (curr === tempId ? created.id : curr));
+        })
+        .catch(() => {
+          // Keep local session if remote creation fails
+        });
+    }
+  }, [customSessions, dbConnected, isDesktop]);
 
   const handleSelectCustomSession = useCallback(
     (id: string) => {
@@ -402,16 +636,29 @@ export default function WorkspacePage() {
     [customSessions, settings.autoOpenProbeDrawer],
   );
 
-  const handleRenameCustomSession = useCallback((id: string, title: string) => {
-    setCustomSessions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, title } : s)),
-    );
-  }, []);
+  const handleRenameCustomSession = useCallback(
+    (id: string, title: string) => {
+      setCustomSessions((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, title } : s)),
+      );
+      if (dbConnected && isUuid(id)) {
+        void updateRemoteSession(id, { title }).catch(() => {
+          // keep optimistic title
+        });
+      }
+    },
+    [dbConnected],
+  );
 
   const handleDeleteCustomSession = useCallback(
     (id: string) => {
       const remaining = customSessions.filter((s) => s.id !== id);
       setCustomSessions(remaining);
+      if (dbConnected && isUuid(id)) {
+        void deleteRemoteSession(id).catch(() => {
+          // ignore delete error
+        });
+      }
       if (activeSessionId === id) {
         if (remaining.length > 0) {
           const fallback = remaining[remaining.length - 1];
@@ -425,7 +672,7 @@ export default function WorkspacePage() {
         }
       }
     },
-    [customSessions, activeSessionId, handleSelectPreset],
+    [customSessions, activeSessionId, dbConnected, handleSelectPreset],
   );
 
   const handleResetSavedTraces = useCallback(() => {
@@ -439,22 +686,54 @@ export default function WorkspacePage() {
     } catch {
       // ignore
     }
+    if (dbConnected) {
+      void deleteAllRemoteSessions().catch(() => {
+        // ignore
+      });
+    }
     setSettingsOpen(false);
     void handleSelectPreset(SAMPLE_TRACE_PRESETS[0].id);
-  }, [handleSelectPreset]);
+  }, [dbConnected, handleSelectPreset]);
+
+  const handleUpdateSettings = useCallback(
+    (next: WorkspaceSettings) => {
+      setSettings(next);
+      if (dbConnected) {
+        void updateRemoteSettings(localSettingsToApi(next)).catch(() => {
+          // ignore
+        });
+      }
+    },
+    [dbConnected],
+  );
 
   const handleCodeChange = useCallback(
     (nextCode: string) => {
       setCode(nextCode);
       if (activeCustomSession) {
+        const sid = activeCustomSession.id;
+        const nextHash = hashCodeStr(nextCode);
         setCustomSessions((prev) =>
           prev.map((s) =>
-            s.id === activeCustomSession.id ? { ...s, code: nextCode } : s,
+            s.id === sid ? { ...s, code: nextCode, codeHash: nextHash } : s,
           ),
         );
+        if (dbConnected && isUuid(sid)) {
+          if (codeSaveTimerRef.current) {
+            clearTimeout(codeSaveTimerRef.current);
+          }
+          codeSaveTimerRef.current = setTimeout(() => {
+            void updateRemoteSession(sid, {
+              code: nextCode,
+              code_hash: nextHash,
+            }).catch(() => {
+              // ignore background autosave errors
+            });
+          }, 600);
+        }
       }
     },
-    [activeCustomSession],
+    [activeCustomSession, dbConnected],
   );
 
   const handleSaveHypothesisForSession = useCallback(
@@ -491,13 +770,26 @@ export default function WorkspacePage() {
     [activeSessionId, code, customSessions],
   );
 
-  const handleClearThread = useCallback((probeKey: string) => {
-    setProbeThreads((prev) => {
-      const next = { ...prev };
-      delete next[probeKey];
-      return next;
-    });
-  }, []);
+  const handleClearThread = useCallback(
+    (probeKey: string) => {
+      setProbeThreads((prev) => {
+        const next = { ...prev };
+        delete next[probeKey];
+        return next;
+      });
+      if (dbConnected) {
+        const parts = probeKey.split(":");
+        if (parts.length >= 3 && isUuid(parts[0])) {
+          const sessionId = parts[0];
+          const nodeId = parts.slice(2).join(":");
+          void clearRemoteSessionThreads(sessionId, { nodeId }).catch(() => {
+            // ignore
+          });
+        }
+      }
+    },
+    [dbConnected],
+  );
 
   const handleEvaluateSessionNode = useCallback(
     async (
@@ -526,6 +818,7 @@ export default function WorkspacePage() {
       setEvaluatingKey(probeKey);
       setEvaluateError(null);
       try {
+        const sessionCodeHash = hashCodeStr(sessionCode || traceId);
         const evaluation = await evaluateSocraticAnswer({
           code: sessionCode,
           line: node.line,
@@ -534,24 +827,31 @@ export default function WorkspacePage() {
           user_answer: userAnswer,
           trace_context: node.summary,
           history,
+          session_id: isUuid(sessionId) ? sessionId : undefined,
+          code_hash: sessionCodeHash,
+          node_id: node.id,
         });
         const newTurn: ProbeThreadTurn = {
-          id: `turn_${Date.now()}`,
+          id: evaluation.turn_id ?? `turn_${Date.now()}`,
           userAnswer,
           evaluation,
-          createdAt: Date.now(),
+          createdAt: evaluation.created_at
+            ? Date.parse(evaluation.created_at) || Date.now()
+            : Date.now(),
         };
         setProbeThreads((prev) => ({
           ...prev,
           [probeKey]: [...(prev[probeKey] ?? []), newTurn],
         }));
         handleSaveHypothesisForSession(sessionId, probeKey, userAnswer);
+        return true;
       } catch (err) {
         setEvaluateError(
           err instanceof Error
             ? err.message
             : "Failed to evaluate your hypothesis.",
         );
+        return false;
       } finally {
         setEvaluatingKey(null);
       }
@@ -587,30 +887,69 @@ export default function WorkspacePage() {
         void handleSelectPreset(pattern.presetId);
         return;
       }
-      const id = `custom_${Date.now()}_pattern`;
+      const codeHash = hashCodeStr(pattern.code);
+      const tempId = `custom_${Date.now()}_pattern`;
       const newSession: CustomTraceSession = {
-        id,
+        id: tempId,
         title: pattern.title,
         code: pattern.code,
+        codeHash,
         trace: null,
         hypotheses: {},
         createdAt: Date.now(),
       };
       setCustomSessions((prev) => [...prev, newSession]);
       setActiveTab("workspace");
-      setActiveSessionId(id);
+      setActiveSessionId(tempId);
       setCode(pattern.code);
-      setLiveTrace(emptyTrace(id));
+      setLiveTrace(emptyTrace(tempId));
       setSelectedNodeId(null);
       setSelectedLine(null);
       if (!isDesktop) setMobileTab("code");
-      void runLiveTrace({
-        openModal: false,
-        codeOverride: pattern.code,
-        sessionIdOverride: id,
-      });
+
+      if (dbConnected) {
+        void createRemoteSession({
+          title: pattern.title,
+          code: pattern.code,
+          code_hash: codeHash,
+        })
+          .then((created) => {
+            setCustomSessions((prev) =>
+              prev.map((s) =>
+                s.id === tempId
+                  ? {
+                      ...s,
+                      id: created.id,
+                      codeHash: created.code_hash,
+                      createdAt: Date.parse(created.created_at) || s.createdAt,
+                      updatedAt: Date.parse(created.updated_at) || Date.now(),
+                    }
+                  : s,
+              ),
+            );
+            setActiveSessionId((curr) => (curr === tempId ? created.id : curr));
+            void runLiveTrace({
+              openModal: false,
+              codeOverride: pattern.code,
+              sessionIdOverride: created.id,
+            });
+          })
+          .catch(() => {
+            void runLiveTrace({
+              openModal: false,
+              codeOverride: pattern.code,
+              sessionIdOverride: tempId,
+            });
+          });
+      } else {
+        void runLiveTrace({
+          openModal: false,
+          codeOverride: pattern.code,
+          sessionIdOverride: tempId,
+        });
+      }
     },
-    [handleSelectPreset, isDesktop, runLiveTrace],
+    [dbConnected, handleSelectPreset, isDesktop, runLiveTrace],
   );
 
   const handleSelectNode = (node: TraceNode | null) => {
@@ -618,8 +957,53 @@ export default function WorkspacePage() {
     setSelectedLine(node?.line ?? null);
   };
 
+  const visiblePresets = useMemo(
+    () => SAMPLE_TRACE_PRESETS.filter((p) => !deletedPresetIds.includes(p.id)),
+    [deletedPresetIds],
+  );
+
+  const handleDeletePreset = useCallback(
+    (id: string) => {
+      const nextDeleted = deletedPresetIds.includes(id)
+        ? deletedPresetIds
+        : [...deletedPresetIds, id];
+      setDeletedPresetIds(nextDeleted);
+      if (activeSessionId === id) {
+        const nextPreset = SAMPLE_TRACE_PRESETS.find(
+          (p) => !nextDeleted.includes(p.id),
+        );
+        if (nextPreset) {
+          void handleSelectPreset(nextPreset.id);
+        } else if (customSessions.length > 0) {
+          handleSelectCustomSession(customSessions[customSessions.length - 1].id);
+        } else {
+          setCode("");
+          setLiveTrace(emptyTrace("empty"));
+          setSelectedNodeId(null);
+          setSelectedLine(null);
+          setViewState("empty");
+        }
+      }
+    },
+    [
+      deletedPresetIds,
+      activeSessionId,
+      customSessions,
+      handleSelectPreset,
+      handleSelectCustomSession,
+    ],
+  );
+
+  const handleRestorePresets = useCallback(() => {
+    setDeletedPresetIds([]);
+  }, []);
+
   const handleLoadSample = () => {
-    void handleSelectPreset(SAMPLE_TRACE_PRESETS[0].id);
+    const first = visiblePresets[0] ?? SAMPLE_TRACE_PRESETS[0];
+    if (visiblePresets.length === 0) {
+      setDeletedPresetIds([]);
+    }
+    void handleSelectPreset(first.id);
   };
 
   const handleClearCode = () => {
@@ -639,6 +1023,25 @@ export default function WorkspacePage() {
   const handleConfirmDryRun = () => {
     setDryRunOpen(false);
   };
+
+  const handleOpenPseudocode = useCallback(async () => {
+    setPseudocodeOpen(true);
+    setPseudocodeLoading(true);
+    setPseudocodeError(null);
+    try {
+      const result = await fetchPseudocode(code);
+      setPseudocodeData(result);
+    } catch (err) {
+      setPseudocodeError(
+        err instanceof Error
+          ? err.message
+          : "Failed to generate pseudocode.",
+      );
+      setPseudocodeData(null);
+    } finally {
+      setPseudocodeLoading(false);
+    }
+  }, [code]);
 
   const activeHypotheses = activeCustomSession
     ? activeCustomSession.hypotheses
@@ -670,36 +1073,6 @@ export default function WorkspacePage() {
           <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF6A3D] shadow-[0_0_8px_#FF6A3D]" />
           <span className="truncate font-medium text-[#FAFAFA]">
             {activeTitle}
-          </span>
-          <span className="hidden md:inline text-[var(--subtle)]">·</span>
-          <span className="hidden md:inline truncate font-mono text-[11px] text-[var(--muted)]">
-            {displayedTrace.trace_id}
-          </span>
-          <span
-            title={
-              backendStatus === "connected"
-                ? "FastAPI backend connected"
-                : backendStatus === "offline"
-                  ? "FastAPI backend offline (using local preset)"
-                  : "Checking backend..."
-            }
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--line2)] bg-[#09090B] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]"
-          >
-            <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                backendStatus === "connected"
-                  ? "bg-[#22C55E]"
-                  : backendStatus === "offline"
-                    ? "bg-[#F59E0B]"
-                    : "bg-[#52525B] animate-pulse",
-              )}
-            />
-            {backendStatus === "connected"
-              ? "Connected"
-              : backendStatus === "offline"
-                ? "Offline"
-                : "Checking"}
           </span>
         </div>
 
@@ -776,7 +1149,7 @@ export default function WorkspacePage() {
       {/* 3-Pane Split Workspace / Sidebar Views */}
       <div className="flex flex-1 flex-col md:flex-row lg:min-h-0 w-full lg:overflow-hidden">
         <SessionSidebar
-          presets={SAMPLE_TRACE_PRESETS}
+          presets={visiblePresets}
           customSessions={customSessions}
           activeSessionId={activeSessionId}
           activeTab={activeTab}
@@ -786,6 +1159,9 @@ export default function WorkspacePage() {
           onCloseMobile={() => setMobileMenuOpen(false)}
           onSelectTab={setActiveTab}
           onSelectPreset={(id) => void handleSelectPreset(id)}
+          onDeletePreset={handleDeletePreset}
+          onRestorePresets={handleRestorePresets}
+          hasDeletedPresets={deletedPresetIds.length > 0}
           onSelectCustomSession={handleSelectCustomSession}
           onRenameCustomSession={handleRenameCustomSession}
           onDeleteCustomSession={handleDeleteCustomSession}
@@ -830,9 +1206,12 @@ export default function WorkspacePage() {
                   jumpNonce={jumpNonce}
                   fontSize={settings.editorFontSize}
                   traceNodes={displayedTrace.nodes}
-                  presets={SAMPLE_TRACE_PRESETS}
+                  presets={visiblePresets}
                   activePresetId={activeSessionId}
                   onSelectPreset={(id) => void handleSelectPreset(id)}
+                  onDeletePreset={handleDeletePreset}
+                  onRestorePresets={handleRestorePresets}
+                  hasDeletedPresets={deletedPresetIds.length > 0}
                   editorState={effectiveEditorState}
                   errorMessage={editorBannerMessage}
                   errorLine={editorBannerLine}
@@ -845,6 +1224,7 @@ export default function WorkspacePage() {
                   onLoadSample={handleLoadSample}
                   onClearCode={handleClearCode}
                   onRunAnalysis={() => void runLiveTrace({ openModal: false })}
+                  onOpenPseudocode={() => void handleOpenPseudocode()}
                 />
               </ResizablePanel>
 
@@ -896,9 +1276,12 @@ export default function WorkspacePage() {
                   jumpNonce={jumpNonce}
                   fontSize={settings.editorFontSize}
                   traceNodes={displayedTrace.nodes}
-                  presets={SAMPLE_TRACE_PRESETS}
+                  presets={visiblePresets}
                   activePresetId={activeSessionId}
                   onSelectPreset={(id) => void handleSelectPreset(id)}
+                  onDeletePreset={handleDeletePreset}
+                  onRestorePresets={handleRestorePresets}
+                  hasDeletedPresets={deletedPresetIds.length > 0}
                   editorState={effectiveEditorState}
                   errorMessage={editorBannerMessage}
                   errorLine={editorBannerLine}
@@ -914,6 +1297,7 @@ export default function WorkspacePage() {
                     void runLiveTrace({ openModal: false });
                     setMobileTab("graph");
                   }}
+                  onOpenPseudocode={() => void handleOpenPseudocode()}
                 />
               </div>
               <div
@@ -966,12 +1350,24 @@ export default function WorkspacePage() {
         onConfirmExecute={handleConfirmDryRun}
       />
 
+      {/* Pseudocode Modal */}
+      <PseudocodeModal
+        open={pseudocodeOpen}
+        onClose={() => setPseudocodeOpen(false)}
+        title={activeTitle}
+        loading={pseudocodeLoading}
+        errorMessage={pseudocodeError}
+        data={pseudocodeData}
+        traceNodes={displayedTrace.nodes}
+        onRetry={() => void handleOpenPseudocode()}
+      />
+
       {/* Settings Modal */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
-        onUpdateSettings={setSettings}
+        onUpdateSettings={handleUpdateSettings}
         customSessionCount={customSessions.length}
         onResetSavedTraces={handleResetSavedTraces}
       />

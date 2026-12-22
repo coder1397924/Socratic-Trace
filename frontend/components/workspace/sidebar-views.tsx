@@ -214,7 +214,7 @@ interface SocraticProbesViewProps {
     traceId: string,
     node: TraceNode,
     answer: string,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onJumpToSessionLine: (sessionId: string, line: number) => void;
 }
 

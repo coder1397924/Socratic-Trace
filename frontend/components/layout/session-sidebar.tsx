@@ -16,9 +16,9 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Settings,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -41,6 +41,9 @@ interface SessionSidebarProps {
   onCloseMobile?: () => void;
   onSelectTab: (tab: SidebarTab) => void;
   onSelectPreset: (id: string) => void;
+  onDeletePreset?: (id: string) => void;
+  onRestorePresets?: () => void;
+  hasDeletedPresets?: boolean;
   onSelectCustomSession: (id: string) => void;
   onRenameCustomSession: (id: string, title: string) => void;
   onDeleteCustomSession: (id: string) => void;
@@ -72,6 +75,9 @@ export function SessionSidebar({
   onCloseMobile,
   onSelectTab,
   onSelectPreset,
+  onDeletePreset,
+  onRestorePresets,
+  hasDeletedPresets = false,
   onSelectCustomSession,
   onRenameCustomSession,
   onDeleteCustomSession,
@@ -159,15 +165,16 @@ export function SessionSidebar({
             className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[#FAFAFA]/[0.04] hover:text-[#FAFAFA] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
             title="SocraticTrace Workspace"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#FF6A3D]/40 bg-[#FF6A3D]/15 text-[#FF6A3D]">
-              <Sparkles className="h-3.5 w-3.5" />
-            </span>
-            {isExpanded && (
+            {isExpanded ? (
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-[family-name:var(--font-display)] text-sm font-semibold tracking-tight text-[#FAFAFA]">
                   SocraticTrace
                 </span>
                 <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--subtle)]" />
+              </span>
+            ) : (
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--line2)] bg-[#09090B] font-[family-name:var(--font-display)] text-[10px] font-semibold text-[#FAFAFA]">
+                ST
               </span>
             )}
           </button>
@@ -404,39 +411,68 @@ export function SessionSidebar({
                   );
                 })}
 
-                {customSessions.length > 0 && (
+                {customSessions.length > 0 && presets.length > 0 && (
                   <div className="my-1 h-px w-full bg-[var(--line)]" />
                 )}
 
                 {presets.map((preset) => {
                   const selected = preset.id === activeSessionId;
                   return (
-                    <button
+                    <div
                       key={preset.id}
-                      type="button"
-                      onClick={() => onSelectPreset(preset.id)}
-                      title={preset.title}
                       className={cn(
-                        "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]",
+                        "group flex h-8 w-full items-center gap-1 rounded-md px-2 text-xs transition-colors",
                         selected
                           ? "border border-[#FF6A3D]/35 bg-[#FF6A3D]/14 text-[#FAFAFA]"
                           : "border border-transparent text-[var(--muted)] hover:bg-[#FAFAFA]/[0.04] hover:text-[#FAFAFA]",
                       )}
                     >
-                      <FileCode2
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0",
-                          selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                      <button
+                        type="button"
+                        onClick={() => onSelectPreset(preset.id)}
+                        title={preset.title}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6A3D]"
+                      >
+                        <FileCode2
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0",
+                            selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                          )}
+                        />
+                        {isExpanded && (
+                          <span className="truncate font-medium">
+                            {preset.title}
+                          </span>
                         )}
-                      />
-                      {isExpanded && (
-                        <span className="truncate font-medium">
-                          {preset.title}
-                        </span>
+                      </button>
+                      {isExpanded && onDeletePreset && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeletePreset(preset.id);
+                          }}
+                          aria-label={`Delete ${preset.title}`}
+                          title={`Delete ${preset.title}`}
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--subtle)] opacity-0 transition-opacity hover:bg-[#EF4444]/15 hover:text-[#EF4444] group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
+
+                {isExpanded && hasDeletedPresets && onRestorePresets && (
+                  <button
+                    type="button"
+                    onClick={onRestorePresets}
+                    className="mt-1 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-[var(--line2)] text-[11px] font-medium text-[var(--muted)] transition-colors hover:border-[#FF6A3D]/50 hover:text-[#FF6A3D]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restore sample codes
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -560,9 +596,6 @@ export function SessionSidebar({
           >
             <div className="mb-3 flex items-center justify-between border-b border-[var(--line)] pb-3">
               <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-md border border-[#FF6A3D]/40 bg-[#FF6A3D]/15 text-[#FF6A3D]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
                 <span className="font-[family-name:var(--font-display)] text-sm font-semibold text-[#FAFAFA]">
                   SocraticTrace
                 </span>
@@ -667,32 +700,57 @@ export function SessionSidebar({
               {presets.map((preset) => {
                 const selected = preset.id === activeSessionId;
                 return (
-                  <button
+                  <div
                     key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectPreset(preset.id);
-                      onCloseMobile?.();
-                    }}
                     className={cn(
-                      "flex min-h-[40px] w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-xs",
+                      "flex min-h-[40px] w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs",
                       selected
                         ? "border-[#FF6A3D]/40 bg-[#FF6A3D]/14 text-[#FAFAFA]"
                         : "border-[var(--line)] bg-[#09090B] text-[var(--muted)]",
                     )}
                   >
-                    <FileCode2
-                      className={cn(
-                        "h-4 w-4 shrink-0",
-                        selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
-                      )}
-                    />
-                    <span className="truncate font-medium text-[#FAFAFA]">
-                      {preset.title}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectPreset(preset.id);
+                        onCloseMobile?.();
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <FileCode2
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          selected ? "text-[#FF6A3D]" : "text-[var(--subtle)]",
+                        )}
+                      />
+                      <span className="truncate font-medium text-[#FAFAFA]">
+                        {preset.title}
+                      </span>
+                    </button>
+                    {onDeletePreset && (
+                      <button
+                        type="button"
+                        onClick={() => onDeletePreset(preset.id)}
+                        aria-label={`Delete ${preset.title}`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[#EF4444]/15 hover:text-[#EF4444]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
+
+              {hasDeletedPresets && onRestorePresets && (
+                <button
+                  type="button"
+                  onClick={onRestorePresets}
+                  className="mt-1 flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--line2)] text-xs font-medium text-[var(--muted)] hover:border-[#FF6A3D]/50 hover:text-[#FF6A3D]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restore sample codes
+                </button>
+              )}
             </div>
 
             <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-3">
